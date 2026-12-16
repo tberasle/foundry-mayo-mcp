@@ -2,6 +2,7 @@ import { worldHandlers } from "./world.mjs";
 import { fileHandlers } from "./files.mjs";
 import { folderHandlers } from "./folders.mjs";
 import { sceneHandlers } from "./scenes.mjs";
+import { regionHandlers } from "./regions.mjs";
 import { noteHandlers } from "./notes.mjs";
 import { journalHandlers } from "./journals.mjs";
 import { actorHandlers } from "./actors.mjs";
@@ -15,6 +16,7 @@ const HANDLERS = new Map(
     ...fileHandlers,
     ...folderHandlers,
     ...sceneHandlers,
+    ...regionHandlers,
     ...noteHandlers,
     ...journalHandlers,
     ...actorHandlers,

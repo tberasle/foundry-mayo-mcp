@@ -37,4 +37,17 @@ export function registerFolderTools(server: McpServer, bridge: FoundryBridge) {
     },
     async (params) => jsonResult(await bridge.request("folders.move", params))
   );
+
+  server.tool(
+    "foundry_delete_folder",
+    "Delete a Foundry sidebar folder by folderId or nested folderPath + type. Optionally delete subfolders and contained documents.",
+    {
+      folderId: z.string().optional().describe("Folder ID to delete"),
+      folderPath: z.string().optional().describe("Folder name or nested path (requires type)"),
+      type: z.enum(FOLDER_TYPES).optional().describe("Document type (required when deleting by folderPath)"),
+      deleteSubfolders: z.boolean().optional().describe("Also delete child subfolders (default false)"),
+      deleteDocuments: z.boolean().optional().describe("Also delete all documents inside the folder (default false)")
+    },
+    async (params) => jsonResult(await bridge.request("folders.delete", params))
+  );
 }

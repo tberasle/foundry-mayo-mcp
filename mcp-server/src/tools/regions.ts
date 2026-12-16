@@ -1,0 +1,97 @@
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+import { FoundryBridge } from "../ws-bridge.js";
+import { jsonResult } from "./helpers.js";
+
+const regionShapeSchema = z.object({
+  type: z.enum(["rectangle", "ellipse", "polygon"]).optional().describe("Shape geometry type (default 'rectangle')"),
+  coordMode: z
+    .enum(["normalized", "grid", "pixel"])
+    .optional()
+    .describe("Coordinate mode: 'normalized' (0..1 across map image, default), 'grid' (col/row), or 'pixel'"),
+  x: z.number().optional().describe("Center X (or top-left X if anchor='topLeft') for rectangle/ellipse"),
+  y: z.number().optional().describe("Center Y (or top-left Y if anchor='topLeft') for rectangle/ellipse"),
+  width: z.number().optional().describe("Width in normalized fraction (e.g. 0.08), grid squares, or pixels"),
+  height: z.number().optional().describe("Height in normalized fraction (e.g. 0.08), grid squares, or pixels"),
+  radiusX: z.number().optional().describe("Horizontal radius for ellipse"),
+  radiusY: z.number().optional().describe("Vertical radius for ellipse"),
+  rotation: z.number().optional().describe("Shape rotation in degrees"),
+  anchor: z.enum(["center", "topLeft"]).optional().describe("Rectangle anchor mode (default 'center')"),
+  hole: z.boolean().optional().describe("Carve this shape as a hole inside the region (default false)"),
+  points: z
+    .array(z.object({ x: z.number(), y: z.number() }))
+    .optional()
+    .describe("Vertices array for polygon shapes")
+});
+
+export function registerRegionTools(server: McpServer, bridge: FoundryBridge) {
+  server.tool(
+    "foundry_list_regions",
+    "List all Scene Regions, their shapes, and attached behaviors (such as teleportToken) on a Foundry Scene.",
+    {
+      sceneId: z.string().optional().describe("Scene ID or name (defaults to active/viewed scene)")
+    },
+    async (params) => jsonResult(await bridge.request("regions.list", params))
+  );
+
+  server.tool(
+    "foundry_create_region",
+    "Create a custom Scene Region on a Foundry v14 Scene with one or more rectangle/ellipse/polygon shapes (normalized, grid, or pixel coords) and optional behaviors.",
+    {
+      sceneId: z.string().optional().describe("Scene ID or name (defaults to active/viewed scene)"),
+      name: z.string().describe("Region display name"),
+      color: z.string().optional().describe("Region boundary hex color (default '#38bdf8')"),
+      visibility: z
+        .number()
+        .int()
+        .min(0)
+        .max(2)
+        .optional()
+        .describe("0=GM layer only (default), 1=visible to GMs always, 2=visible to everyone"),
+      shapes: z.array(regionShapeSchema).min(1).describe("One or more geometric shapes defining the region"),
+      behaviors: z.array(z.record(z.unknown())).optional().describe("Optional raw Foundry RegionBehavior objects"),
+      levels: z.array(z.string()).optional().describe("Optional v14 Level IDs (defaults to scene's initialLevel)")
+    },
+    async (params) => jsonResult(await bridge.request("regions.create", params))
+  );
+
+  server.tool(
+    "foundry_delete_region",
+    "Delete one or more Scene Regions from a Foundry Scene.",
+    {
+      sceneId: z.string().optional(),
+      regionIds: z.array(z.string()).min(1)
+    },
+    async (params) => jsonResult(await bridge.request("regions.delete", params))
+  );
+
+  server.tool(
+    "foundry_link_scenes",
+    "Link two Foundry v14 Scenes (or two locations on the same Scene) with native Teleport Token Regions so players can automatically traverse between adjacent maps when moving into doorways, airlocks, or stairs.",
+    {
+      fromSceneId: z.string().describe("Source Scene ID or exact name"),
+      fromName: z.string().optional().describe("Label for the source Region (default: 'To <Target Scene>')"),
+      fromZone: regionShapeSchema.describe("Trigger/landing zone on the source scene (e.g., centered on the exit airlock)"),
+      toSceneId: z.string().describe("Destination Scene ID or exact name"),
+      toName: z.string().optional().describe("Label for the destination Region (default: 'To <Source Scene>')"),
+      toZone: regionShapeSchema.describe("Landing/return zone on the destination scene (e.g., centered on the entry airlock)"),
+      bidirectional: z
+        .boolean()
+        .optional()
+        .describe("Create a two-way link so players can walk back and forth between both scenes (default true)"),
+      choice: z
+        .boolean()
+        .optional()
+        .describe("Show a confirmation prompt to players before teleporting (default false = automatic traversal)"),
+      color: z.string().optional().describe("Hex color for both regions (default '#38bdf8')"),
+      visibility: z
+        .number()
+        .int()
+        .min(0)
+        .max(2)
+        .optional()
+        .describe("Region visibility: 0=GM layer (default), 1=GM always, 2=visible to players too")
+    },
+    async (params) => jsonResult(await bridge.request("regions.link_scenes", params))
+  );
+}

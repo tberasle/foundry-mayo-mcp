@@ -13,7 +13,12 @@ const noteLandmarkSchema = z.object({
   x: z.number().describe("X coordinate (0.0..1.0 in normalized mode, column in grid mode, or pixels in pixel mode)"),
   y: z.number().describe("Y coordinate (0.0..1.0 in normalized mode, row in grid mode, or pixels in pixel mode)"),
   coordMode: z.enum(["normalized", "grid", "pixel"]).optional().describe("Override coordinate mode for this pin"),
-  icon: z.string().optional().describe("Foundry icon path (e.g., 'icons/svg/book.svg', 'icons/svg/chest.svg', 'icons/svg/skull.svg')"),
+  icon: z
+    .string()
+    .optional()
+    .describe(
+      "Valid Foundry core SVG icon path (e.g., 'icons/svg/book.svg', 'icons/svg/chest.svg', 'icons/svg/skull.svg', 'icons/svg/bones.svg', 'icons/svg/door-closed-outline.svg', 'icons/svg/up.svg', 'icons/svg/padlock.svg', 'icons/svg/lightning.svg', 'icons/svg/target.svg', 'icons/svg/hazard.svg')"
+    ),
   iconTint: z.string().optional().describe("Hex tint color (e.g., '#ffd700')"),
   iconSize: z.number().int().optional(),
   fontSize: z.number().int().optional(),

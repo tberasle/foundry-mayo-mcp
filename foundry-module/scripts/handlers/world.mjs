@@ -89,7 +89,9 @@ export const worldHandlers = {
           id: viewedScene.id,
           name: viewedScene.name,
           active: viewedScene.active,
-          background: viewedScene.background?.src ?? null,
+          background: viewedScene.levels?.size
+            ? (viewedScene.levels.get(viewedScene.initialLevel) ?? viewedScene.levels.contents[0])?.background?.src ?? null
+            : viewedScene.background?.src ?? null,
           tokens: viewedScene.tokens.map((t) => ({
             id: t.id,
             name: t.name,

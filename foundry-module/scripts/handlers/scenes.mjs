@@ -7,12 +7,18 @@ import {
 } from "../utils.mjs";
 
 function getSceneBackground(scene) {
-  return (
-    scene.background?.src ??
-    scene.levels?.get(scene.initialLevel)?.background?.src ??
-    scene.levels?.contents?.[0]?.background?.src ??
-    null
-  );
+  if (scene.levels?.size) {
+    const level = scene.levels.get(scene.initialLevel) ?? scene.levels.contents[0];
+    return level?.background?.src ?? null;
+  }
+  return scene.background?.src ?? null;
+}
+
+function getSceneFogState(scene) {
+  if (scene.fog && "mode" in scene.fog) {
+    return scene.fog.mode;
+  }
+  return scene.fog?.exploration ?? null;
 }
 
 export const sceneHandlers = {
@@ -64,7 +70,7 @@ export const sceneHandlers = {
       grid: foundry.utils.deepClone(s.grid ?? {}),
       environment: s.environment ? foundry.utils.deepClone(s.environment) : undefined,
       tokenVision: s.tokenVision,
-      fogExploration: s.fog?.exploration ?? null,
+      fogMode: getSceneFogState(s),
       folder: s.folder ? getFolderPath(s.folder) : null,
       tokens: s.tokens.map((t) => ({
         id: t.id,
@@ -136,6 +142,11 @@ export const sceneHandlers = {
       folderId = folder?.id ?? null;
     }
 
+    const isV14Levels = Boolean(CONFIG.Level?.documentClass || Number(game.version?.split(".")[0]) >= 14);
+    const fogConfig = isV14Levels
+      ? { mode: fogExploration ? (CONST.SCENE_FOG_MODES?.EXPLORED ?? 1) : 0 }
+      : { exploration: fogExploration };
+
     const sceneData = foundry.utils.mergeObject(
       baseData,
       {
@@ -144,7 +155,7 @@ export const sceneHandlers = {
         navigation,
         padding,
         tokenVision,
-        background: background ? { src: background } : baseData.background,
+        ...(!isV14Levels && background ? { background: { src: background } } : {}),
         ...(width ? { width: Math.round(width) } : {}),
         ...(height ? { height: Math.round(height) } : {}),
         grid: {
@@ -153,9 +164,7 @@ export const sceneHandlers = {
           distance: gridDistance,
           units: gridUnits
         },
-        fog: {
-          exploration: fogExploration
-        },
+        fog: fogConfig,
         ...(darkness !== undefined ? { environment: { darknessLevel: Number(darkness) } } : {}),
         ...(extraData && typeof extraData === "object" ? extraData : {})
       },
@@ -240,15 +249,18 @@ export const sceneHandlers = {
       const folder = await resolveOrCreateFolder(folderPath, "Scene", { createMissing: true });
       payload.folder = folder?.id ?? null;
     }
-    await scene.update(payload);
-
-    // Foundry VTT v14: mirror background updates onto the scene's initial/active Level document
+    // Foundry VTT v14: route background updates to the scene's Level document without touching deprecated Scene#background
     const newBg = payload?.background?.src ?? payload?.["background.src"];
     if (newBg !== undefined && scene.levels?.size) {
+      delete payload.background;
+      delete payload["background.src"];
       const targetLevel = scene.levels.get(scene.initialLevel) ?? scene.levels.contents[0];
       if (targetLevel) {
         await targetLevel.update({ "background.src": newBg });
       }
+    }
+    if (Object.keys(payload).length > 0) {
+      await scene.update(payload);
     }
 
     return {

@@ -65,5 +65,33 @@ export const folderHandlers = {
       folderId: doc.folder?.id ?? null,
       folderPath: doc.folder ? getFolderPath(doc.folder) : null
     };
+  },
+
+  "folders.delete": async ({ folderId, folderPath, type, deleteSubfolders = false, deleteDocuments = false } = {}) => {
+    let folder = folderId ? game.folders.get(folderId) : null;
+    if (!folder && folderPath) {
+      if (!type || !COLLECTION_BY_TYPE[type]) {
+        throw new Error(`When deleting by folderPath, type must be one of: ${Object.keys(COLLECTION_BY_TYPE).join(", ")}`);
+      }
+      folder = await resolveOrCreateFolder(folderPath, type, { createMissing: false });
+    }
+    if (!folder) {
+      throw new Error(`Folder not found: "${folderId ?? folderPath}"`);
+    }
+
+    const summary = {
+      deleted: true,
+      id: folder.id,
+      name: folder.name,
+      type: folder.type,
+      path: getFolderPath(folder),
+      deleteSubfolders: Boolean(deleteSubfolders),
+      deleteDocuments: Boolean(deleteDocuments)
+    };
+    await folder.delete({
+      deleteSubfolders: Boolean(deleteSubfolders),
+      deleteDocuments: Boolean(deleteDocuments)
+    });
+    return summary;
   }
 };
