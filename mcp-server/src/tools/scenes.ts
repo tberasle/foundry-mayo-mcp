@@ -1,0 +1,191 @@
+import fs from "node:fs";
+import path from "node:path";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+import { FoundryBridge } from "../ws-bridge.js";
+import { getImageDimensions, guessMimeType, parseDd2vttFile } from "../image-utils.js";
+import { jsonResult } from "./helpers.js";
+
+export function registerSceneTools(server: McpServer, bridge: FoundryBridge, defaultUploadDir: string) {
+  server.tool(
+    "foundry_list_scenes",
+    "List scenes in Foundry VTT with dimensions, grid size, folder, and counts of tokens/notes/walls/lights.",
+    {
+      folderPath: z.string().optional().describe("Filter by sidebar folder path substring")
+    },
+    async (params) => jsonResult(await bridge.request("scenes.list", params))
+  );
+
+  server.tool(
+    "foundry_get_scene",
+    "Get full details of a scene (or the currently viewed/active scene if sceneId is omitted), including its imageRect, tokens, and map notes.",
+    {
+      sceneId: z.string().optional().describe("Scene ID or exact name (defaults to active/viewed scene)")
+    },
+    async (params) => jsonResult(await bridge.request("scenes.get", params))
+  );
+
+  server.tool(
+    "foundry_create_scene_from_file",
+    "All-in-one map import: reads a local image from your PC, auto-detects its pixel dimensions, uploads it to Foundry Data/ on your Pi, and creates a configured Foundry Scene.",
+    {
+      localFilePath: z.string().describe("Absolute path to the map image on your local PC (PNG, WebP, JPG, etc.)"),
+      name: z.string().describe("Display name for the new Foundry Scene"),
+      uploadDir: z.string().optional().describe(`Foundry Data/ folder to store the image (default: '${defaultUploadDir}/maps')`),
+      filename: z.string().optional().describe("Optional uploaded filename override"),
+      folderPath: z.string().optional().describe("Sidebar folder path for organizing the scene (e.g., 'Campaign/Act 1/Stations')"),
+      gridSize: z.number().int().min(50).optional().describe("Pixels per grid square (default 100)"),
+      gridType: z.number().int().min(0).max(5).optional().describe("0=gridless, 1=square (default), 2-5=hex"),
+      gridDistance: z.number().optional().describe("Distance per grid square (default 5)"),
+      gridUnits: z.string().optional().describe("Distance units (default 'ft')"),
+      padding: z.number().min(0).max(0.5).optional().describe("Canvas padding fraction (default 0.25)"),
+      navigation: z.boolean().optional().describe("Show in top navigation bar (default true)"),
+      activate: z.boolean().optional().describe("Activate scene immediately (default false)"),
+      tokenVision: z.boolean().optional().describe("Enable token vision (default true)"),
+      fogExploration: z.boolean().optional().describe("Enable fog of war exploration (default true)"),
+      darkness: z.number().min(0).max(1).optional().describe("Darkness level 0.0 (day) to 1.0 (pitch black)"),
+      templateScene: z.string().optional().describe("Optional existing scene ID or name to copy base settings from")
+    },
+    async ({ localFilePath, uploadDir, filename, ...sceneOpts }) => {
+      if (!fs.existsSync(localFilePath)) {
+        throw new Error(`Local map file not found: "${localFilePath}"`);
+      }
+      const buf = fs.readFileSync(localFilePath);
+      const outName = filename || path.basename(localFilePath);
+      const mimeType = guessMimeType(outName);
+      const dims = getImageDimensions(buf);
+
+      const uploaded = await bridge.request<{ path: string }>("files.upload", {
+        base64Data: buf.toString("base64"),
+        filename: outName,
+        mimeType,
+        targetDir: uploadDir || `${defaultUploadDir}/maps`
+      });
+
+      const scene = await bridge.request("scenes.create", {
+        ...sceneOpts,
+        background: uploaded.path,
+        width: dims?.width,
+        height: dims?.height
+      });
+
+      return jsonResult({
+        uploaded,
+        detectedDimensions: dims,
+        scene
+      });
+    }
+  );
+
+  server.tool(
+    "foundry_import_dd2vtt",
+    "Import a Universal VTT (.dd2vtt or .uvtt) battlemap file from your PC: extracts and uploads the image, creates the Scene, and imports all walls, doors, and lights automatically.",
+    {
+      localFilePath: z.string().describe("Absolute path to the .dd2vtt or .uvtt file on your local PC"),
+      name: z.string().describe("Scene name"),
+      uploadDir: z.string().optional().describe(`Foundry Data/ folder for the extracted map image (default: '${defaultUploadDir}/maps')`),
+      folderPath: z.string().optional().describe("Sidebar folder path for the Scene"),
+      navigation: z.boolean().optional().describe("Show in navigation bar (default true)"),
+      activate: z.boolean().optional().describe("Activate scene immediately (default false)")
+    },
+    async ({ localFilePath, name, uploadDir, folderPath, navigation, activate }) => {
+      if (!fs.existsSync(localFilePath)) {
+        throw new Error(`Local .dd2vtt/.uvtt file not found: "${localFilePath}"`);
+      }
+      const parsed = parseDd2vttFile(localFilePath);
+      const safeStem = path.basename(localFilePath, path.extname(localFilePath)).replace(/[^a-zA-Z0-9._-]/g, "_");
+      const filename = `${safeStem}${parsed.imageExt}`;
+
+      const uploaded = await bridge.request<{ path: string }>("files.upload", {
+        base64Data: parsed.imageBase64,
+        filename,
+        mimeType: parsed.imageMime,
+        targetDir: uploadDir || `${defaultUploadDir}/maps`
+      });
+
+      const scene = await bridge.request("scenes.create", {
+        name,
+        background: uploaded.path,
+        width: parsed.width,
+        height: parsed.height,
+        gridSize: parsed.gridSize,
+        folderPath,
+        navigation: navigation ?? true,
+        activate: activate ?? false,
+        walls: parsed.walls,
+        lights: parsed.lights
+      });
+
+      return jsonResult({ uploaded, scene });
+    }
+  );
+
+  server.tool(
+    "foundry_create_scene",
+    "Create a new Foundry Scene from an image path that already exists in Foundry Data/.",
+    {
+      name: z.string(),
+      background: z.string().optional().describe("Relative Foundry Data/ path to background image"),
+      width: z.number().int().optional(),
+      height: z.number().int().optional(),
+      gridSize: z.number().int().optional(),
+      gridType: z.number().int().optional(),
+      gridDistance: z.number().optional(),
+      gridUnits: z.string().optional(),
+      padding: z.number().optional(),
+      navigation: z.boolean().optional(),
+      activate: z.boolean().optional(),
+      tokenVision: z.boolean().optional(),
+      fogExploration: z.boolean().optional(),
+      darkness: z.number().min(0).max(1).optional(),
+      folderPath: z.string().optional(),
+      templateScene: z.string().optional()
+    },
+    async (params) => jsonResult(await bridge.request("scenes.create", params))
+  );
+
+  server.tool(
+    "foundry_update_scene",
+    "Update properties on an existing Foundry Scene.",
+    {
+      sceneId: z.string().optional().describe("Scene ID or name (defaults to active/viewed scene)"),
+      folderPath: z.string().optional().describe("Optional new sidebar folder path"),
+      updates: z.record(z.unknown()).describe("Foundry Scene update object (e.g., { name, navigation, 'grid.size': 100 })")
+    },
+    async (params) => jsonResult(await bridge.request("scenes.update", params))
+  );
+
+  server.tool(
+    "foundry_delete_scene",
+    "Delete a Foundry Scene by ID or name.",
+    {
+      sceneId: z.string()
+    },
+    async (params) => jsonResult(await bridge.request("scenes.delete", params))
+  );
+
+  server.tool(
+    "foundry_activate_scene",
+    "Activate a scene for all players (or viewOnly=true to switch only the GM view).",
+    {
+      sceneId: z.string(),
+      viewOnly: z.boolean().optional().describe("Only switch the GM canvas view without moving players (default false)")
+    },
+    async (params) => jsonResult(await bridge.request("scenes.activate", params))
+  );
+
+  server.tool(
+    "foundry_manage_walls_lights",
+    "List, add, update doors, or delete walls and ambient lights on a scene.",
+    {
+      sceneId: z.string().optional(),
+      operation: z.enum(["list", "addWalls", "addLights", "setDoorState", "deleteWalls", "deleteLights"]),
+      walls: z.array(z.record(z.unknown())).optional(),
+      lights: z.array(z.record(z.unknown())).optional(),
+      wallId: z.string().optional(),
+      doorState: z.number().int().min(0).max(2).optional().describe("0=closed, 1=open, 2=locked"),
+      ids: z.array(z.string()).optional()
+    },
+    async (params) => jsonResult(await bridge.request("scenes.walls_lights", params))
+  );
+}

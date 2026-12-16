@@ -1,0 +1,86 @@
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+import { FoundryBridge } from "../ws-bridge.js";
+import { jsonResult } from "./helpers.js";
+
+export function registerWorldTools(server: McpServer, bridge: FoundryBridge) {
+  server.tool(
+    "foundry_status",
+    "Check connection status to the Foundry VTT v14 GM session and return world, system (e.g., dnd5e / Dark Matter), active scene, online users, and document counts.",
+    {},
+    async () => {
+      const session = bridge.getSessionInfo();
+      if (!session.foundryConnected) {
+        return jsonResult({
+          connected: false,
+          session,
+          hint: "Open your Foundry VTT world in Chrome as GM with the Foundry Mayo MCP Bridge module enabled and API key configured."
+        });
+      }
+      const status = await bridge.request("world.status");
+      return jsonResult({ connected: true, session, world: status });
+    }
+  );
+
+  server.tool(
+    "foundry_get_recap",
+    "Read a snapshot of what has happened in the campaign: recent chat/rolls, active combat tracker, active scene tokens & notes, and recent journals/scenes.",
+    {
+      chatLimit: z.number().int().min(1).max(100).optional().describe("Number of recent chat messages to include (default 25)"),
+      journalLimit: z.number().int().min(1).max(50).optional().describe("Number of recent journals to list (default 10)"),
+      sceneLimit: z.number().int().min(1).max(50).optional().describe("Number of recent scenes to list (default 10)")
+    },
+    async (params) => jsonResult(await bridge.request("world.recap", params))
+  );
+
+  server.tool(
+    "foundry_list_chat",
+    "Read recent Foundry chat messages and dice rolls.",
+    {
+      limit: z.number().int().min(1).max(200).optional().describe("Max messages to return (default 30)"),
+      speaker: z.string().optional().describe("Filter by speaker name substring"),
+      includeWhispers: z.boolean().optional().describe("Include GM whispers (default true)")
+    },
+    async (params) => jsonResult(await bridge.request("chat.list", params))
+  );
+
+  server.tool(
+    "foundry_send_chat",
+    "Post a chat message or GM whisper to Foundry VTT chat.",
+    {
+      content: z.string().describe("Message content (HTML or plain text)"),
+      alias: z.string().optional().describe("Optional speaker alias"),
+      flavor: z.string().optional().describe("Optional flavor text above the message"),
+      whisperToGM: z.boolean().optional().describe("Whisper only to GM users (default false)")
+    },
+    async (params) => jsonResult(await bridge.request("chat.send", params))
+  );
+
+  server.tool(
+    "foundry_get_combat",
+    "Get the current active combat encounter, round, turn order, and combatants.",
+    {},
+    async () => jsonResult(await bridge.request("combat.get"))
+  );
+
+  server.tool(
+    "foundry_manage_combat",
+    "Control the Foundry combat tracker (create, start, nextTurn, previousTurn, nextRound, rollAll, rollNPC, end).",
+    {
+      operation: z.enum(["create", "start", "nextTurn", "previousTurn", "nextRound", "rollAll", "rollNPC", "end"])
+    },
+    async (params) => jsonResult(await bridge.request("combat.manage", params))
+  );
+
+  server.tool(
+    "foundry_roll_dice",
+    "Roll dice using Foundry VTT's dice engine (e.g., '1d20 + 5', '2d20kh + 3', '4d6dl').",
+    {
+      formula: z.string().describe("Foundry roll formula"),
+      flavor: z.string().optional().describe("Optional roll description"),
+      postToChat: z.boolean().optional().describe("Post roll card to Foundry chat (default true)"),
+      whisperToGM: z.boolean().optional().describe("Whisper roll card only to GM (default false)")
+    },
+    async (params) => jsonResult(await bridge.request("dice.roll", params))
+  );
+}

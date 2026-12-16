@@ -1,0 +1,331 @@
+import {
+  getFolderPath,
+  getSceneImageRect,
+  resolveOrCreateFolder,
+  resolveScene,
+  resolveSceneCoordinates
+} from "../utils.mjs";
+
+export const sceneHandlers = {
+  "scenes.list": async ({ folderPath } = {}) => {
+    let scenes = game.scenes.contents;
+    if (folderPath) {
+      const q = folderPath.toLowerCase();
+      scenes = scenes.filter((s) => getFolderPath(s.folder).toLowerCase().includes(q));
+    }
+    return scenes.map((s) => ({
+      id: s.id,
+      name: s.name,
+      active: s.active,
+      navigation: s.navigation,
+      width: s.width,
+      height: s.height,
+      gridSize: s.grid?.size ?? null,
+      background: s.background?.src ?? null,
+      folder: s.folder ? getFolderPath(s.folder) : null,
+      folderId: s.folder?.id ?? null,
+      tokenCount: s.tokens.size,
+      noteCount: s.notes.size,
+      wallCount: s.walls.size,
+      lightCount: s.lights.size
+    }));
+  },
+
+  "scenes.get": async ({ sceneId } = {}) => {
+    const s = resolveScene(sceneId);
+    const rect = getSceneImageRect(s);
+    return {
+      id: s.id,
+      uuid: s.uuid,
+      name: s.name,
+      active: s.active,
+      navigation: s.navigation,
+      navName: s.navName,
+      background: s.background?.src ?? null,
+      width: s.width,
+      height: s.height,
+      padding: s.padding,
+      imageRect: rect,
+      grid: foundry.utils.deepClone(s.grid ?? {}),
+      environment: s.environment ? foundry.utils.deepClone(s.environment) : undefined,
+      tokenVision: s.tokenVision,
+      fogExploration: s.fog?.exploration ?? null,
+      folder: s.folder ? getFolderPath(s.folder) : null,
+      tokens: s.tokens.map((t) => ({
+        id: t.id,
+        name: t.name,
+        actorId: t.actorId,
+        x: t.x,
+        y: t.y,
+        width: t.width,
+        height: t.height,
+        hidden: t.hidden
+      })),
+      notes: s.notes.map((n) => ({
+        id: n.id,
+        text: n.text || n.label || "",
+        entryId: n.entryId,
+        pageId: n.pageId,
+        x: n.x,
+        y: n.y,
+        global: n.global
+      })),
+      wallCount: s.walls.size,
+      lightCount: s.lights.size
+    };
+  },
+
+  "scenes.create": async ({
+    name,
+    background,
+    width,
+    height,
+    gridSize = 100,
+    gridType = 1,
+    gridDistance = 5,
+    gridUnits = "ft",
+    padding = 0.25,
+    navigation = true,
+    activate = false,
+    tokenVision = true,
+    fogExploration = true,
+    darkness,
+    folderPath,
+    templateScene,
+    walls,
+    lights,
+    extraData
+  } = {}) => {
+    if (!name) throw new Error("name is required");
+
+    let baseData = {};
+    if (templateScene) {
+      const tpl = resolveScene(templateScene);
+      baseData = tpl.toObject();
+      delete baseData._id;
+      delete baseData.tokens;
+      delete baseData.notes;
+      delete baseData.walls;
+      delete baseData.lights;
+      delete baseData.tiles;
+      delete baseData.drawings;
+      delete baseData.sounds;
+      delete baseData.templates;
+      delete baseData.regions;
+      baseData.active = false;
+    }
+
+    let folderId = baseData.folder ?? null;
+    if (folderPath) {
+      const folder = await resolveOrCreateFolder(folderPath, "Scene", { createMissing: true });
+      folderId = folder?.id ?? null;
+    }
+
+    const sceneData = foundry.utils.mergeObject(
+      baseData,
+      {
+        name,
+        folder: folderId,
+        navigation,
+        padding,
+        tokenVision,
+        background: background ? { src: background } : baseData.background,
+        ...(width ? { width: Math.round(width) } : {}),
+        ...(height ? { height: Math.round(height) } : {}),
+        grid: {
+          type: gridType,
+          size: Math.round(gridSize),
+          distance: gridDistance,
+          units: gridUnits
+        },
+        fog: {
+          exploration: fogExploration
+        },
+        ...(darkness !== undefined ? { environment: { darknessLevel: Number(darkness) } } : {}),
+        ...(extraData && typeof extraData === "object" ? extraData : {})
+      },
+      { inplace: false }
+    );
+
+    const scene = await Scene.create(sceneData);
+
+    // Optional walls & lights (e.g., from dd2vtt import)
+    const rect = getSceneImageRect(scene);
+    let wallsCreated = 0;
+    let lightsCreated = 0;
+
+    if (Array.isArray(walls) && walls.length > 0) {
+      const wallDocs = walls.map((w) => {
+        if (w.relativeToImage) {
+          return {
+            ...w,
+            relativeToImage: undefined,
+            c: [
+              Math.round(rect.sceneX + w.c[0]),
+              Math.round(rect.sceneY + w.c[1]),
+              Math.round(rect.sceneX + w.c[2]),
+              Math.round(rect.sceneY + w.c[3])
+            ]
+          };
+        }
+        return w;
+      });
+      const createdWalls = await scene.createEmbeddedDocuments("Wall", wallDocs);
+      wallsCreated = createdWalls.length;
+    }
+
+    if (Array.isArray(lights) && lights.length > 0) {
+      const lightDocs = lights.map((l) => {
+        if (l.relativeToImage) {
+          return {
+            ...l,
+            relativeToImage: undefined,
+            x: Math.round(rect.sceneX + l.x),
+            y: Math.round(rect.sceneY + l.y)
+          };
+        }
+        return l;
+      });
+      const createdLights = await scene.createEmbeddedDocuments("AmbientLight", lightDocs);
+      lightsCreated = createdLights.length;
+    }
+
+    if (activate) {
+      await scene.activate();
+    }
+
+    return {
+      id: scene.id,
+      uuid: scene.uuid,
+      name: scene.name,
+      background: scene.background?.src ?? null,
+      width: scene.width,
+      height: scene.height,
+      gridSize: scene.grid?.size ?? null,
+      imageRect: getSceneImageRect(scene),
+      folder: scene.folder ? getFolderPath(scene.folder) : null,
+      active: scene.active,
+      wallsCreated,
+      lightsCreated
+    };
+  },
+
+  "scenes.update": async ({ sceneId, updates, folderPath } = {}) => {
+    const scene = resolveScene(sceneId);
+    const payload = foundry.utils.deepClone(updates ?? {});
+    if (folderPath) {
+      const folder = await resolveOrCreateFolder(folderPath, "Scene", { createMissing: true });
+      payload.folder = folder?.id ?? null;
+    }
+    await scene.update(payload);
+    return {
+      id: scene.id,
+      name: scene.name,
+      width: scene.width,
+      height: scene.height,
+      background: scene.background?.src ?? null
+    };
+  },
+
+  "scenes.delete": async ({ sceneId } = {}) => {
+    const scene = resolveScene(sceneId);
+    const name = scene.name;
+    const id = scene.id;
+    await scene.delete();
+    return { deleted: true, id, name };
+  },
+
+  "scenes.activate": async ({ sceneId, viewOnly = false } = {}) => {
+    const scene = resolveScene(sceneId);
+    if (viewOnly) {
+      await scene.view();
+    } else {
+      await scene.activate();
+    }
+    return { id: scene.id, name: scene.name, active: scene.active };
+  },
+
+  "scenes.walls_lights": async ({ sceneId, operation, walls, lights, wallId, doorState, ids } = {}) => {
+    const scene = resolveScene(sceneId);
+    switch (operation) {
+      case "list":
+        return {
+          sceneId: scene.id,
+          walls: scene.walls.map((w) => ({
+            id: w.id,
+            c: w.c,
+            door: w.door,
+            ds: w.ds,
+            move: w.move,
+            sight: w.sight,
+            light: w.light
+          })),
+          lights: scene.lights.map((l) => ({
+            id: l.id,
+            x: l.x,
+            y: l.y,
+            bright: l.config?.bright,
+            dim: l.config?.dim,
+            color: l.config?.color
+          }))
+        };
+      case "addWalls": {
+        const docs = (walls ?? []).map((w) => {
+          if (w.coordMode === "normalized" || w.coordMode === "grid") {
+            const p1 = resolveSceneCoordinates(scene, { x: w.x1, y: w.y1, coordMode: w.coordMode });
+            const p2 = resolveSceneCoordinates(scene, { x: w.x2, y: w.y2, coordMode: w.coordMode });
+            return {
+              c: [p1.x, p1.y, p2.x, p2.y],
+              door: w.door ?? 0,
+              ds: w.ds ?? 0,
+              move: w.move ?? 20,
+              sight: w.sight ?? 20,
+              light: w.light ?? 20,
+              sound: w.sound ?? 20
+            };
+          }
+          return w;
+        });
+        const created = await scene.createEmbeddedDocuments("Wall", docs);
+        return { createdIds: created.map((c) => c.id), count: created.length };
+      }
+      case "addLights": {
+        const docs = (lights ?? []).map((l) => {
+          const pos = resolveSceneCoordinates(scene, {
+            x: l.x,
+            y: l.y,
+            coordMode: l.coordMode ?? "normalized"
+          });
+          return {
+            x: pos.x,
+            y: pos.y,
+            config: {
+              dim: l.dim ?? 30,
+              bright: l.bright ?? 15,
+              color: l.color ?? null,
+              alpha: l.alpha ?? 0.5
+            }
+          };
+        });
+        const created = await scene.createEmbeddedDocuments("AmbientLight", docs);
+        return { createdIds: created.map((c) => c.id), count: created.length };
+      }
+      case "setDoorState": {
+        const wall = scene.walls.get(wallId);
+        if (!wall) throw new Error(`Wall "${wallId}" not found on scene "${scene.name}"`);
+        await wall.update({ ds: Number(doorState) });
+        return { wallId: wall.id, ds: wall.ds };
+      }
+      case "deleteWalls": {
+        const deleted = await scene.deleteEmbeddedDocuments("Wall", ids ?? []);
+        return { deletedCount: deleted.length };
+      }
+      case "deleteLights": {
+        const deleted = await scene.deleteEmbeddedDocuments("AmbientLight", ids ?? []);
+        return { deletedCount: deleted.length };
+      }
+      default:
+        throw new Error(`Unsupported walls_lights operation: "${operation}"`);
+    }
+  }
+};

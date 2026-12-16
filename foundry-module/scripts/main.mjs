@@ -1,0 +1,86 @@
+import { MODULE_ID } from "./utils.mjs";
+import { MayoBridgeClient } from "./bridge-client.mjs";
+import { registerCustomHandler, listRegisteredActions } from "./handlers/index.mjs";
+import { registerSystemAdapter, getSystemAdapter } from "./adapters/index.mjs";
+
+const bridge = new MayoBridgeClient();
+
+Hooks.once("init", () => {
+  game.settings.register(MODULE_ID, "enabled", {
+    name: "FOUNDRY_MAYO_MCP.Settings.EnabledName",
+    hint: "FOUNDRY_MAYO_MCP.Settings.EnabledHint",
+    scope: "client",
+    config: true,
+    type: Boolean,
+    default: true,
+    onChange: (val) => (val ? bridge.restart() : bridge.stop())
+  });
+
+  game.settings.register(MODULE_ID, "bridgeUrl", {
+    name: "FOUNDRY_MAYO_MCP.Settings.BridgeUrlName",
+    hint: "FOUNDRY_MAYO_MCP.Settings.BridgeUrlHint",
+    scope: "client",
+    config: true,
+    type: String,
+    default: "ws://127.0.0.1:31415",
+    onChange: () => bridge.restart()
+  });
+
+  // Stored in client scope (browser localStorage only) so players never receive the GM's API key!
+  game.settings.register(MODULE_ID, "apiKey", {
+    name: "FOUNDRY_MAYO_MCP.Settings.ApiKeyName",
+    hint: "FOUNDRY_MAYO_MCP.Settings.ApiKeyHint",
+    scope: "client",
+    config: true,
+    type: String,
+    default: "",
+    onChange: () => bridge.restart()
+  });
+
+  game.settings.register(MODULE_ID, "allowScriptExecution", {
+    name: "FOUNDRY_MAYO_MCP.Settings.AllowScriptName",
+    hint: "FOUNDRY_MAYO_MCP.Settings.AllowScriptHint",
+    scope: "client",
+    config: true,
+    type: Boolean,
+    default: false
+  });
+
+  game.settings.register(MODULE_ID, "defaultUploadRoot", {
+    name: "FOUNDRY_MAYO_MCP.Settings.UploadRootName",
+    hint: "FOUNDRY_MAYO_MCP.Settings.UploadRootHint",
+    scope: "world",
+    config: true,
+    type: String,
+    default: "assets/foundry-mayo-mcp"
+  });
+
+  game.settings.register(MODULE_ID, "showStatusNotifications", {
+    name: "FOUNDRY_MAYO_MCP.Settings.NotificationsName",
+    hint: "FOUNDRY_MAYO_MCP.Settings.NotificationsHint",
+    scope: "client",
+    config: true,
+    type: Boolean,
+    default: true
+  });
+});
+
+Hooks.once("ready", () => {
+  const mod = game.modules.get(MODULE_ID);
+  if (mod) {
+    mod.api = {
+      bridge,
+      getStatus: () => bridge.getStatus(),
+      reconnect: () => bridge.restart(),
+      disconnect: () => bridge.stop(),
+      registerHandler: registerCustomHandler,
+      listActions: listRegisteredActions,
+      registerSystemAdapter,
+      getSystemAdapter
+    };
+  }
+
+  if (game.user?.isGM) {
+    bridge.start();
+  }
+});

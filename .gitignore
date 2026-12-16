@@ -1,0 +1,11 @@
+node_modules/
+mcp-server/dist/
+*.log
+.env
+.env.local
+.DS_Store
+Thumbs.db
+*.pem
+*.key
+*.crt
+*.zip
