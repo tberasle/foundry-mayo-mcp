@@ -6,6 +6,15 @@ import {
   resolveSceneCoordinates
 } from "../utils.mjs";
 
+function getSceneBackground(scene) {
+  return (
+    scene.background?.src ??
+    scene.levels?.get(scene.initialLevel)?.background?.src ??
+    scene.levels?.contents?.[0]?.background?.src ??
+    null
+  );
+}
+
 export const sceneHandlers = {
   "scenes.list": async ({ folderPath } = {}) => {
     let scenes = game.scenes.contents;
@@ -21,7 +30,7 @@ export const sceneHandlers = {
       width: s.width,
       height: s.height,
       gridSize: s.grid?.size ?? null,
-      background: s.background?.src ?? null,
+      background: getSceneBackground(s),
       folder: s.folder ? getFolderPath(s.folder) : null,
       folderId: s.folder?.id ?? null,
       tokenCount: s.tokens.size,
@@ -41,7 +50,13 @@ export const sceneHandlers = {
       active: s.active,
       navigation: s.navigation,
       navName: s.navName,
-      background: s.background?.src ?? null,
+      background: getSceneBackground(s),
+      levels: s.levels?.contents?.map((l) => ({
+        id: l.id,
+        name: l.name,
+        background: l.background?.src ?? null,
+        elevation: l.elevation ? foundry.utils.deepClone(l.elevation) : null
+      })),
       width: s.width,
       height: s.height,
       padding: s.padding,
@@ -149,6 +164,14 @@ export const sceneHandlers = {
 
     const scene = await Scene.create(sceneData);
 
+    // Foundry VTT v14 stores scene background on embedded Level documents
+    if (background && scene.levels?.size) {
+      const targetLevel = scene.levels.get(scene.initialLevel) ?? scene.levels.contents[0];
+      if (targetLevel && !targetLevel.background?.src) {
+        await targetLevel.update({ "background.src": background });
+      }
+    }
+
     // Optional walls & lights (e.g., from dd2vtt import)
     const rect = getSceneImageRect(scene);
     let wallsCreated = 0;
@@ -198,7 +221,7 @@ export const sceneHandlers = {
       id: scene.id,
       uuid: scene.uuid,
       name: scene.name,
-      background: scene.background?.src ?? null,
+      background: getSceneBackground(scene),
       width: scene.width,
       height: scene.height,
       gridSize: scene.grid?.size ?? null,
@@ -218,12 +241,22 @@ export const sceneHandlers = {
       payload.folder = folder?.id ?? null;
     }
     await scene.update(payload);
+
+    // Foundry VTT v14: mirror background updates onto the scene's initial/active Level document
+    const newBg = payload?.background?.src ?? payload?.["background.src"];
+    if (newBg !== undefined && scene.levels?.size) {
+      const targetLevel = scene.levels.get(scene.initialLevel) ?? scene.levels.contents[0];
+      if (targetLevel) {
+        await targetLevel.update({ "background.src": newBg });
+      }
+    }
+
     return {
       id: scene.id,
       name: scene.name,
       width: scene.width,
       height: scene.height,
-      background: scene.background?.src ?? null
+      background: getSceneBackground(scene)
     };
   },
 
