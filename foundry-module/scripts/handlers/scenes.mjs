@@ -43,7 +43,8 @@ export const sceneHandlers = {
       tokenCount: s.tokens.size,
       noteCount: s.notes.size,
       wallCount: s.walls.size,
-      lightCount: s.lights.size
+      lightCount: s.lights.size,
+      soundCount: s.sounds?.size ?? 0
     }));
   },
 
@@ -93,7 +94,20 @@ export const sceneHandlers = {
         global: n.global
       })),
       wallCount: s.walls.size,
-      lightCount: s.lights.size
+      lightCount: s.lights.size,
+      soundCount: s.sounds?.size ?? 0,
+      sounds: (s.sounds?.contents ?? []).map((snd) => ({
+        id: snd.id,
+        path: snd.path,
+        x: snd.x,
+        y: snd.y,
+        radius: snd.radius,
+        volume: snd.volume,
+        walls: snd.walls,
+        easing: snd.easing,
+        repeat: snd.repeat,
+        hidden: snd.hidden
+      }))
     };
   },
 
@@ -373,6 +387,115 @@ export const sceneHandlers = {
       }
       default:
         throw new Error(`Unsupported walls_lights operation: "${operation}"`);
+    }
+  },
+
+  "scenes.sounds": async ({
+    sceneId,
+    operation,
+    sounds,
+    soundId,
+    updates,
+    ids,
+    onlyGenerated = false,
+    batch,
+    source
+  } = {}) => {
+    const scene = resolveScene(sceneId);
+    const mapSound = (snd) => ({
+      id: snd.id,
+      path: snd.path,
+      x: snd.x,
+      y: snd.y,
+      radius: snd.radius,
+      volume: snd.volume,
+      walls: snd.walls,
+      easing: snd.easing,
+      repeat: snd.repeat,
+      hidden: snd.hidden,
+      darkness: snd.darkness ? foundry.utils.deepClone(snd.darkness) : undefined,
+      mcpGenerated: Boolean(snd.flags?.["foundry-mayo-mcp"]?.generated),
+      batch: snd.flags?.["foundry-mayo-mcp"]?.batch ?? null
+    });
+
+    switch (operation) {
+      case "list":
+        return {
+          sceneId: scene.id,
+          sceneName: scene.name,
+          count: scene.sounds.size,
+          sounds: scene.sounds.map(mapSound)
+        };
+
+      case "addSounds": {
+        const docs = (sounds ?? []).map((s) => {
+          if (!s.path) {
+            throw new Error("Each sound requires a 'path' to an audio file in Foundry Data/.");
+          }
+          const pos = resolveSceneCoordinates(scene, {
+            x: s.x,
+            y: s.y,
+            coordMode: s.coordMode ?? "normalized"
+          });
+          return {
+            path: String(s.path),
+            x: pos.x,
+            y: pos.y,
+            radius: Number(s.radius ?? 40),
+            volume: Math.min(Math.max(Number(s.volume ?? 0.25), 0), 1),
+            walls: s.walls !== undefined ? Boolean(s.walls) : true,
+            easing: s.easing !== undefined ? Boolean(s.easing) : true,
+            repeat: s.repeat !== undefined ? Boolean(s.repeat) : true,
+            hidden: Boolean(s.hidden ?? false),
+            ...(s.darkness && typeof s.darkness === "object" ? { darkness: s.darkness } : {}),
+            ...(s.effects && typeof s.effects === "object" ? { effects: s.effects } : {}),
+            flags: mcpGeneratedFlags({ batch: s.batch ?? batch, source: s.source ?? source ?? "ambient-sound" })
+          };
+        });
+        const created = await scene.createEmbeddedDocuments("AmbientSound", docs);
+        return {
+          sceneId: scene.id,
+          sceneName: scene.name,
+          createdIds: created.map((c) => c.id),
+          count: created.length,
+          sounds: created.map(mapSound)
+        };
+      }
+
+      case "updateSound": {
+        const snd = scene.sounds.get(soundId);
+        if (!snd) throw new Error(`AmbientSound "${soundId}" not found on scene "${scene.name}"`);
+        const payload = foundry.utils.deepClone(updates ?? {});
+        if (payload.x !== undefined || payload.y !== undefined) {
+          const pos = resolveSceneCoordinates(scene, {
+            x: payload.x ?? snd.x,
+            y: payload.y ?? snd.y,
+            coordMode: payload.coordMode ?? "pixel"
+          });
+          payload.x = pos.x;
+          payload.y = pos.y;
+          delete payload.coordMode;
+        }
+        await snd.update(payload);
+        return { sceneId: scene.id, sound: mapSound(snd) };
+      }
+
+      case "deleteSounds": {
+        let targetIds = Array.isArray(ids) && ids.length > 0 ? ids : [];
+        if (targetIds.length === 0 && onlyGenerated) {
+          targetIds = scene.sounds.contents
+            .filter((snd) => snd.flags?.["foundry-mayo-mcp"]?.generated === true && (!batch || String(snd.flags?.["foundry-mayo-mcp"]?.batch ?? "") === String(batch)))
+            .map((snd) => snd.id);
+        }
+        if (targetIds.length === 0) {
+          return { sceneId: scene.id, deletedCount: 0, deletedIds: [] };
+        }
+        const deleted = await scene.deleteEmbeddedDocuments("AmbientSound", targetIds);
+        return { sceneId: scene.id, deletedCount: deleted.length, deletedIds: deleted.map((d) => d.id) };
+      }
+
+      default:
+        throw new Error(`Unsupported sounds operation: "${operation}"`);
     }
   }
 };

@@ -188,4 +188,50 @@ export function registerSceneTools(server: McpServer, bridge: FoundryBridge, def
     },
     async (params) => jsonResult(await bridge.request("scenes.walls_lights", params))
   );
+
+  server.tool(
+    "foundry_manage_sounds",
+    "List, add, update, or delete Foundry spatial AmbientSound loops on a scene (with normalized/grid/pixel coords, wall occlusion, distance easing, and MCP provenance tags).",
+    {
+      sceneId: z.string().optional().describe("Scene ID or exact name (defaults to active/viewed scene)"),
+      operation: z.enum(["list", "addSounds", "updateSound", "deleteSounds"]),
+      sounds: z
+        .array(
+          z.object({
+            path: z.string().describe("Foundry Data/ path to audio file (e.g., 'modules/gAudioBundle-1/src/...')"),
+            x: z.number().describe("X coordinate (0.0-1.0 when coordMode='normalized')"),
+            y: z.number().describe("Y coordinate (0.0-1.0 when coordMode='normalized')"),
+            coordMode: z.enum(["normalized", "grid", "pixel"]).optional().describe("Coordinate mode (default 'normalized')"),
+            radius: z.number().min(1).optional().describe("Sound radius in scene grid units (default 40)"),
+            volume: z.number().min(0).max(1).optional().describe("Playback volume 0.0-1.0 (default 0.25 for subtle non-invasive ambience)"),
+            walls: z.boolean().optional().describe("Constrained/muffled by scene walls and closed doors (default true)"),
+            easing: z.boolean().optional().describe("Smooth distance volume falloff (default true)"),
+            repeat: z.boolean().optional().describe("Loop continuously (default true)"),
+            hidden: z.boolean().optional().describe("Start muted/hidden (default false)"),
+            darkness: z
+              .object({
+                min: z.number().min(0).max(1).optional(),
+                max: z.number().min(0).max(1).optional()
+              })
+              .optional()
+              .describe("Optional scene darkness range in which this sound plays"),
+            effects: z.record(z.unknown()).optional().describe("Optional Foundry v14 sound effects (base/muffled filters)"),
+            batch: z.string().optional(),
+            source: z.string().optional()
+          })
+        )
+        .optional()
+        .describe("Array of spatial AmbientSound definitions for operation='addSounds'"),
+      soundId: z.string().optional().describe("AmbientSound ID for operation='updateSound'"),
+      updates: z.record(z.unknown()).optional().describe("Update fields for operation='updateSound'"),
+      ids: z.array(z.string()).optional().describe("AmbientSound IDs to delete for operation='deleteSounds'"),
+      onlyGenerated: z
+        .boolean()
+        .optional()
+        .describe("For operation='deleteSounds' when ids is omitted: delete only MCP-tagged AmbientSounds on this scene"),
+      batch: z.string().optional().describe("Optional MCP provenance batch tag"),
+      source: z.string().optional().describe("Optional MCP provenance source tag")
+    },
+    async (params) => jsonResult(await bridge.request("scenes.sounds", params))
+  );
 }
