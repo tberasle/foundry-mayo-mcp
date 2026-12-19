@@ -1,10 +1,79 @@
 import { BaseSystemAdapter } from "./base.mjs";
 
+const SKILL_ALIASES = {
+  acrobatics: "acr",
+  animalhandling: "ani",
+  arcana: "arc",
+  athletics: "ath",
+  data: "dat",
+  deception: "dec",
+  history: "his",
+  insight: "ins",
+  intimidation: "itm",
+  investigation: "inv",
+  medicine: "med",
+  nature: "nat",
+  perception: "prc",
+  performance: "prf",
+  persuasion: "per",
+  piloting: "pil",
+  religion: "rel",
+  sleightofhand: "slt",
+  stealth: "ste",
+  survival: "sur",
+  technology: "tec"
+};
+
+function normalizeSkillKey(raw) {
+  const cleaned = String(raw ?? "")
+    .toLowerCase()
+    .replace(/[^a-z]/g, "");
+  return SKILL_ALIASES[cleaned] ?? cleaned.slice(0, 3);
+}
+
+function normalizeTraitList(val) {
+  if (Array.isArray(val)) {
+    return { value: val.map((v) => String(v).toLowerCase()), custom: "" };
+  }
+  if (val && typeof val === "object") {
+    return {
+      value: Array.isArray(val.value) ? val.value.map((v) => String(v).toLowerCase()) : [],
+      custom: val.custom ? String(val.custom) : "",
+      ...(Array.isArray(val.bypasses) ? { bypasses: val.bypasses } : {})
+    };
+  }
+  if (typeof val === "string" && val.trim()) {
+    return { value: [], custom: val.trim() };
+  }
+  return { value: [], custom: "" };
+}
+
+function parseDamagePart(part) {
+  if (!part || typeof part !== "object") return null;
+  const types = Array.isArray(part.types)
+    ? part.types.map((t) => String(t).toLowerCase())
+    : part.type
+      ? [String(part.type).toLowerCase()]
+      : [];
+
+  if (part.formula) {
+    return {
+      custom: { enabled: true, formula: String(part.formula) },
+      types
+    };
+  }
+  return {
+    number: Number(part.number ?? 1),
+    denomination: Number(part.denomination ?? 6),
+    bonus: part.bonus !== undefined && part.bonus !== null ? String(part.bonus) : "",
+    types
+  };
+}
+
 /**
- * D&D 5e / Dark Matter 5e system adapter.
- * Maps friendly shorthand fields (abilities, hp, ac, cr, speed, biography, etc.)
- * into Foundry dnd5e system.* paths while preserving any raw system overrides
- * (such as Dark Matter sci-fi skills, ships, cyberware, or custom flags).
+ * D&D 5e / Dark Matter 5e (dnd5e v5.3+) system adapter.
+ * Maps friendly shorthand fields and high-level actions/traits into native Foundry
+ * dnd5e system.* paths and clickable dnd5e v5 activities while preserving raw overrides.
  */
 export class Dnd5eSystemAdapter extends BaseSystemAdapter {
   get id() {
@@ -38,7 +107,27 @@ export class Dnd5eSystemAdapter extends BaseSystemAdapter {
       out.abilities = out.abilities ?? {};
       for (const [key, val] of Object.entries(shorthand.abilities)) {
         const k = key.toLowerCase().slice(0, 3);
-        out.abilities[k] = typeof val === "number" ? { value: val } : val;
+        out.abilities[k] = typeof val === "number" ? { ...(out.abilities[k] ?? {}), value: val } : val;
+      }
+    }
+
+    if (Array.isArray(shorthand.saves)) {
+      out.abilities = out.abilities ?? {};
+      for (const rawKey of shorthand.saves) {
+        const k = String(rawKey).toLowerCase().slice(0, 3);
+        out.abilities[k] = { ...(out.abilities[k] ?? {}), proficient: 1 };
+      }
+    }
+
+    if (shorthand.skills && typeof shorthand.skills === "object") {
+      out.skills = out.skills ?? {};
+      for (const [rawKey, val] of Object.entries(shorthand.skills)) {
+        const k = normalizeSkillKey(rawKey);
+        if (typeof val === "number") {
+          out.skills[k] = { value: val };
+        } else if (val && typeof val === "object") {
+          out.skills[k] = val;
+        }
       }
     }
 
@@ -72,6 +161,34 @@ export class Dnd5eSystemAdapter extends BaseSystemAdapter {
       }
     }
 
+    if (shorthand.senses && typeof shorthand.senses === "object") {
+      out.attributes = out.attributes ?? {};
+      out.attributes.senses = { units: "ft", ...shorthand.senses };
+    }
+
+    if (shorthand.spellcasting) {
+      out.attributes = out.attributes ?? {};
+      if (typeof shorthand.spellcasting === "string") {
+        out.attributes.spellcasting = shorthand.spellcasting.toLowerCase().slice(0, 3);
+      } else if (typeof shorthand.spellcasting === "object") {
+        if (shorthand.spellcasting.ability) {
+          out.attributes.spellcasting = String(shorthand.spellcasting.ability).toLowerCase().slice(0, 3);
+        }
+        if (shorthand.spellcasting.level !== undefined) {
+          out.details = out.details ?? {};
+          out.details.spellLevel = Number(shorthand.spellcasting.level);
+        }
+        if (shorthand.spellcasting.slots && typeof shorthand.spellcasting.slots === "object") {
+          out.spells = out.spells ?? {};
+          for (const [lvl, count] of Object.entries(shorthand.spellcasting.slots)) {
+            const key = String(lvl).startsWith("spell") ? String(lvl) : `spell${lvl}`;
+            const n = Number(count);
+            out.spells[key] = { value: n, max: n, override: n };
+          }
+        }
+      }
+    }
+
     if (shorthand.cr !== undefined) {
       out.details = out.details ?? {};
       out.details.cr = Number(shorthand.cr);
@@ -82,12 +199,18 @@ export class Dnd5eSystemAdapter extends BaseSystemAdapter {
       out.details.alignment = String(shorthand.alignment);
     }
 
-    if (shorthand.creatureType !== undefined) {
+    if (shorthand.creatureType !== undefined || shorthand.subtype !== undefined) {
       out.details = out.details ?? {};
-      out.details.type =
+      const baseType =
         typeof shorthand.creatureType === "string"
           ? { value: shorthand.creatureType.toLowerCase() }
-          : shorthand.creatureType;
+          : shorthand.creatureType && typeof shorthand.creatureType === "object"
+            ? { ...shorthand.creatureType }
+            : { ...(out.details.type ?? {}) };
+      if (shorthand.subtype !== undefined) {
+        baseType.subtype = String(shorthand.subtype);
+      }
+      out.details.type = baseType;
     }
 
     if (shorthand.size !== undefined) {
@@ -95,17 +218,297 @@ export class Dnd5eSystemAdapter extends BaseSystemAdapter {
       out.traits.size = String(shorthand.size);
     }
 
+    if (shorthand.di !== undefined) {
+      out.traits = out.traits ?? {};
+      out.traits.di = normalizeTraitList(shorthand.di);
+    }
+    if (shorthand.dr !== undefined) {
+      out.traits = out.traits ?? {};
+      out.traits.dr = normalizeTraitList(shorthand.dr);
+    }
+    if (shorthand.dv !== undefined) {
+      out.traits = out.traits ?? {};
+      out.traits.dv = normalizeTraitList(shorthand.dv);
+    }
+    if (shorthand.ci !== undefined) {
+      out.traits = out.traits ?? {};
+      out.traits.ci = normalizeTraitList(shorthand.ci);
+    }
+
+    if (shorthand.languages !== undefined) {
+      out.traits = out.traits ?? {};
+      if (Array.isArray(shorthand.languages)) {
+        out.traits.languages = { value: shorthand.languages.map((l) => String(l).toLowerCase()), custom: "" };
+      } else if (typeof shorthand.languages === "string") {
+        out.traits.languages = { value: [], custom: shorthand.languages };
+      } else if (typeof shorthand.languages === "object") {
+        const langObj = {
+          value: Array.isArray(shorthand.languages.value)
+            ? shorthand.languages.value.map((l) => String(l).toLowerCase())
+            : [],
+          custom: shorthand.languages.custom ? String(shorthand.languages.custom) : ""
+        };
+        if (shorthand.languages.telepathy) {
+          langObj.communication = {
+            telepathy: {
+              value: Number(shorthand.languages.telepathy),
+              units: shorthand.languages.telepathyUnits || "ft"
+            }
+          };
+        }
+        out.traits.languages = langObj;
+      }
+    }
+
     if (shorthand.biography !== undefined) {
       out.details = out.details ?? {};
       out.details.biography = { value: String(shorthand.biography) };
     }
 
-    if (shorthand.senses && typeof shorthand.senses === "object") {
-      out.attributes = out.attributes ?? {};
-      out.attributes.senses = { units: "ft", ...shorthand.senses };
+    return out;
+  }
+
+  /**
+   * Converts clean high-level action/trait specs into native Foundry dnd5e v5.3+
+   * Item documents with clickable `system.activities`.
+   */
+  buildItemsFromActions(actions = []) {
+    if (!Array.isArray(actions) || actions.length === 0) return [];
+    const items = [];
+
+    for (const spec of actions) {
+      if (!spec || !spec.name) continue;
+      const kind = String(spec.kind ?? "trait").toLowerCase();
+      const descHtml = spec.descriptionHtml ?? (spec.description ? `<p>${spec.description}</p>` : "");
+
+      const uses = {};
+      if (spec.uses) {
+        uses.max = String(spec.uses.max ?? 1);
+        uses.spent = 0;
+        uses.recovery = [
+          {
+            period: spec.uses.period ?? "lr",
+            type: "recoverAll",
+            ...(spec.uses.formula ? { formula: String(spec.uses.formula) } : {})
+          }
+        ];
+      } else if (spec.recharge !== undefined && spec.recharge !== null) {
+        uses.max = "1";
+        uses.spent = 0;
+        uses.recovery = [{ period: "recharge", formula: String(spec.recharge), type: "recoverAll" }];
+      }
+
+      if (kind === "mwak" || kind === "rwak" || kind === "msak" || kind === "rsak") {
+        const isRanged = kind === "rwak" || kind === "rsak";
+        const isSpell = kind === "msak" || kind === "rsak";
+        const actId = foundry.utils.randomID();
+
+        const rawParts = Array.isArray(spec.damage) ? spec.damage : spec.damage ? [spec.damage] : [];
+        const parsedParts = rawParts.map(parseDamagePart).filter(Boolean);
+        const basePart = parsedParts[0] ?? null;
+        const extraParts = parsedParts.slice(1);
+
+        const attackConfig = {
+          ability: spec.ability ? String(spec.ability).toLowerCase().slice(0, 3) : "",
+          bonus: spec.toHit !== undefined ? String(spec.toHit) : "",
+          flat: spec.toHit !== undefined,
+          type: {
+            value: isRanged ? "ranged" : "melee",
+            classification: isSpell ? "spell" : "weapon"
+          }
+        };
+
+        const rangeObj = isRanged
+          ? { value: Number(spec.range ?? 60), long: spec.longRange ? Number(spec.longRange) : null, units: "ft" }
+          : { reach: Number(spec.reach ?? 5), units: "ft" };
+
+        const isWeaponItem = !isSpell && spec.itemType !== "feat";
+        if (isWeaponItem) {
+          items.push({
+            name: spec.name,
+            type: "weapon",
+            img:
+              spec.img ||
+              (isRanged
+                ? "icons/weapons/guns/pistol-auto-tech-teal.webp"
+                : "icons/weapons/swords/sword-broad-crystal-paired.webp"),
+            system: {
+              description: { value: descHtml },
+              equipped: true,
+              proficient: 1,
+              type: {
+                value: spec.weaponType || (isRanged ? "simpleR" : "simpleM")
+              },
+              range: rangeObj,
+              damage: basePart
+                ? {
+                    base: basePart
+                  }
+                : undefined,
+              ...(Object.keys(uses).length ? { uses } : {}),
+              activities: {
+                [actId]: {
+                  _id: actId,
+                  type: "attack",
+                  name: "",
+                  activation: {
+                    type: spec.activation || "action",
+                    value: Number(spec.activationCost ?? 1)
+                  },
+                  attack: attackConfig,
+                  damage: {
+                    includeBase: true,
+                    parts: extraParts
+                  }
+                }
+              }
+            }
+          });
+        } else {
+          items.push({
+            name: spec.name,
+            type: "feat",
+            img: spec.img || "icons/magic/light/beam-rays-blue.webp",
+            system: {
+              description: { value: descHtml },
+              type: { value: "monster" },
+              ...(Object.keys(uses).length ? { uses } : {}),
+              activities: {
+                [actId]: {
+                  _id: actId,
+                  type: "attack",
+                  name: "",
+                  activation: {
+                    type: spec.activation || "action",
+                    value: Number(spec.activationCost ?? 1)
+                  },
+                  range: isRanged
+                    ? { value: Number(spec.range ?? 60), units: "ft" }
+                    : { value: Number(spec.reach ?? 5), units: "ft" },
+                  attack: attackConfig,
+                  damage: {
+                    parts: parsedParts
+                  }
+                }
+              }
+            }
+          });
+        }
+        continue;
+      }
+
+      if (kind === "save") {
+        const actId = foundry.utils.randomID();
+        const rawParts = Array.isArray(spec.damage) ? spec.damage : spec.damage ? [spec.damage] : [];
+        const parsedParts = rawParts.map(parseDamagePart).filter(Boolean);
+        const saveAbilities = Array.isArray(spec.saveAbility)
+          ? spec.saveAbility.map((a) => String(a).toLowerCase().slice(0, 3))
+          : [String(spec.saveAbility ?? "dex").toLowerCase().slice(0, 3)];
+
+        items.push({
+          name: spec.name,
+          type: "feat",
+          img: spec.img || "icons/magic/sonic/explosion-shock-wave-teal.webp",
+          system: {
+            description: { value: descHtml },
+            type: { value: "monster" },
+            ...(Object.keys(uses).length ? { uses } : {}),
+            activities: {
+              [actId]: {
+                _id: actId,
+                type: "save",
+                name: "",
+                activation: {
+                  type: spec.activation || "action",
+                  value: Number(spec.activationCost ?? 1)
+                },
+                save: {
+                  ability: saveAbilities,
+                  dc: {
+                    calculation: "",
+                    formula: String(spec.saveDc ?? 13)
+                  }
+                },
+                damage: {
+                  onSave: spec.onSave ?? "half",
+                  parts: parsedParts
+                }
+              }
+            }
+          }
+        });
+        continue;
+      }
+
+      if (kind === "heal") {
+        const actId = foundry.utils.randomID();
+        const healSpec = parseDamagePart(spec.healing ?? spec.damage ?? { number: 2, denomination: 6, type: "healing" });
+        if (healSpec && (!healSpec.types || healSpec.types.length === 0)) {
+          healSpec.types = ["healing"];
+        }
+        items.push({
+          name: spec.name,
+          type: "feat",
+          img: spec.img || "icons/magic/life/heart-glowing-red.webp",
+          system: {
+            description: { value: descHtml },
+            type: { value: "monster" },
+            ...(Object.keys(uses).length ? { uses } : {}),
+            activities: {
+              [actId]: {
+                _id: actId,
+                type: "heal",
+                name: "",
+                activation: {
+                  type: spec.activation || "action",
+                  value: Number(spec.activationCost ?? 1)
+                },
+                healing: healSpec
+              }
+            }
+          }
+        });
+        continue;
+      }
+
+      // trait | action | bonus | reaction | legendary
+      const isPassive = kind === "trait" && !spec.activation;
+      const featData = {
+        name: spec.name,
+        type: "feat",
+        img:
+          spec.img ||
+          (kind === "reaction"
+            ? "icons/skills/melee/shield-block-gray-orange.webp"
+            : kind === "legendary"
+              ? "icons/magic/symbols/star-rising-purple.webp"
+              : "icons/svg/aura.svg"),
+        system: {
+          description: { value: descHtml },
+          type: { value: "monster" },
+          ...(Object.keys(uses).length ? { uses } : {})
+        }
+      };
+
+      if (!isPassive) {
+        const actId = foundry.utils.randomID();
+        featData.system.activities = {
+          [actId]: {
+            _id: actId,
+            type: "utility",
+            name: "",
+            activation: {
+              type: spec.activation || (kind === "trait" ? "special" : kind),
+              value: Number(spec.activationCost ?? 1)
+            }
+          }
+        };
+      }
+
+      items.push(featData);
     }
 
-    return out;
+    return items;
   }
 
   buildActorData(params) {

@@ -1,12 +1,14 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { FoundryBridge } from "../ws-bridge.js";
+import { markdownToFoundryHtml } from "../markdown.js";
+import { dnd5eActionSchema, dnd5eShorthandSchema, normalizeActionsMarkdown } from "./actors.js";
 import { jsonResult } from "./helpers.js";
 
 export function registerCompendiumTools(server: McpServer, bridge: FoundryBridge) {
   server.tool(
     "foundry_list_compendiums",
-    "List all installed Compendium packs (including D&D 5e SRD and Dark Matter 5e compendiums).",
+    "List all installed Compendium packs (including D&D 5e SRD, Dark Matter 5e, and custom world compendiums).",
     {
       type: z.enum(["Actor", "Item", "JournalEntry", "Scene", "RollTable", "Macro"]).optional()
     },
@@ -18,11 +20,82 @@ export function registerCompendiumTools(server: McpServer, bridge: FoundryBridge
     "Search across Compendium packs (or a specific packId) for monsters, items, spells, ships, journals, or scenes.",
     {
       query: z.string().optional().describe("Name substring to search for"),
-      packId: z.string().optional().describe("Specific compendium collection ID (e.g., 'dnd5e.monsters')"),
+      packId: z.string().optional().describe("Specific compendium collection ID (e.g., 'mage-hand-press-dark-matter.monsters')"),
       type: z.enum(["Actor", "Item", "JournalEntry", "Scene", "RollTable", "Macro"]).optional(),
-      limit: z.number().int().min(1).max(100).optional()
+      limit: z.number().int().min(1).max(500).optional()
     },
     async (params) => jsonResult(await bridge.request("compendiums.search", params))
+  );
+
+  server.tool(
+    "foundry_get_compendium_document",
+    "Inspect a full Compendium document (Actor, Item, Spell, etc.) without importing it into the world.",
+    {
+      uuid: z.string().optional().describe("Compendium UUID returned by foundry_search_compendium"),
+      packId: z.string().optional(),
+      documentId: z.string().optional(),
+      includeItems: z.boolean().optional().describe("Include full embedded Item objects (default true)")
+    },
+    async (params) => jsonResult(await bridge.request("compendiums.get", params))
+  );
+
+  server.tool(
+    "foundry_create_compendium",
+    "Create a new world-level Compendium pack (idempotent: returns existing pack if label/name already exists).",
+    {
+      label: z.string().describe("Display name of the compendium pack (e.g., 'DarkMatter Generated')"),
+      name: z.string().optional().describe("Optional machine slug (auto-generated from label if omitted)"),
+      type: z.enum(["Actor", "Item", "JournalEntry", "Scene", "RollTable", "Macro"]).default("Actor"),
+      system: z.string().optional().describe("Optional system ID (defaults to current world system, e.g., 'dnd5e')")
+    },
+    async (params) => jsonResult(await bridge.request("compendiums.create_pack", params))
+  );
+
+  server.tool(
+    "foundry_upsert_compendium_actor",
+    "Create or replace an Actor directly inside an unlocked world Compendium pack, with optional compendium folders, dnd5e/Dark Matter statblock shorthand, clickable actions, and embedded Compendium items/spells.",
+    {
+      packId: z.string().describe("Target world compendium collection ID or exact label (e.g., 'world.darkmatter-generated' or 'DarkMatter Generated')"),
+      documentId: z.string().optional().describe("Optional existing compendium Actor ID to replace"),
+      name: z.string(),
+      type: z.string().optional().describe("Actor type (defaults to 'npc')"),
+      img: z.string().optional().describe("Foundry Data/ or core icon path for portrait/token"),
+      folderPath: z.string().optional().describe("Nested folder path inside the compendium (e.g., 'Generic Races' or 'Missing NPCs')"),
+      folderColor: z.string().optional().describe("Optional hex color for newly created compendium folder"),
+      shorthand: dnd5eShorthandSchema,
+      system: z.record(z.unknown()).optional().describe("Raw Foundry system data overrides"),
+      prototypeToken: z.record(z.unknown()).optional(),
+      actions: z.array(dnd5eActionSchema).optional().describe("Friendly dnd5e v5 actions, attacks, saves, heals, reactions, and traits"),
+      compendiumItemUuids: z.array(z.string()).optional().describe("Existing Compendium Item/Spell UUIDs to embed onto this actor"),
+      items: z.array(z.record(z.unknown())).optional().describe("Optional raw embedded Item objects"),
+      overwrite: z.boolean().optional().describe("Replace if an actor with the same name already exists in the pack (default true)")
+    },
+    async ({ shorthand, actions, ...rest }) => {
+      const normalizedShorthand = shorthand
+        ? {
+            ...shorthand,
+            biography: shorthand.biography ? markdownToFoundryHtml(shorthand.biography) : undefined
+          }
+        : undefined;
+
+      return jsonResult(
+        await bridge.request("compendiums.upsert_actor", {
+          ...rest,
+          shorthand: normalizedShorthand,
+          actions: normalizeActionsMarkdown(actions)
+        })
+      );
+    }
+  );
+
+  server.tool(
+    "foundry_delete_compendium_document",
+    "Delete a document from an unlocked world Compendium pack.",
+    {
+      packId: z.string(),
+      documentId: z.string()
+    },
+    async (params) => jsonResult(await bridge.request("compendiums.delete_doc", params))
   );
 
   server.tool(

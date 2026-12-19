@@ -7,12 +7,71 @@ import { guessMimeType } from "../image-utils.js";
 import { markdownToFoundryHtml } from "../markdown.js";
 import { jsonResult } from "./helpers.js";
 
-const dnd5eShorthandSchema = z
+const damagePartSchema = z.object({
+  number: z.number().optional(),
+  denomination: z.number().optional(),
+  bonus: z.union([z.string(), z.number()]).optional(),
+  formula: z.string().optional().describe("Custom damage formula (e.g., '2d8 + 4')"),
+  type: z.string().optional().describe("Damage type (e.g., 'radiant', 'bludgeoning', 'piercing', 'slashing', 'necrotic', 'fire', 'lightning', 'thunder', 'acid', 'psychic', 'force', 'poison', 'cold', 'healing')"),
+  types: z.array(z.string()).optional()
+});
+
+export const dnd5eActionSchema = z.object({
+  name: z.string(),
+  kind: z
+    .enum(["mwak", "rwak", "msak", "rsak", "save", "heal", "trait", "action", "bonus", "reaction", "legendary"])
+    .default("trait")
+    .describe("Action category: melee/ranged weapon/spell attack, saving throw, heal, passive trait, or activated feature"),
+  description: z.string().optional().describe("Markdown or plain-text description of the trait/action"),
+  img: z.string().optional(),
+  itemType: z.enum(["weapon", "feat"]).optional(),
+  weaponType: z.string().optional().describe("e.g., 'simpleM', 'martialM', 'simpleR', 'martialR', 'natural'"),
+  activation: z.string().optional().describe("Override activation type: 'action', 'bonus', 'reaction', 'legendary', 'special'"),
+  activationCost: z.number().optional(),
+  ability: z.string().optional().describe("Attack ability: 'str', 'dex', 'int', 'wis', 'cha'"),
+  toHit: z.union([z.number(), z.string()]).optional().describe("Explicit flat attack bonus (e.g., 6 for +6 to hit)"),
+  reach: z.number().optional().describe("Melee reach in ft (default 5)"),
+  range: z.number().optional().describe("Normal range in ft (e.g., 50)"),
+  longRange: z.number().optional().describe("Long range in ft (e.g., 200)"),
+  damage: z.union([damagePartSchema, z.array(damagePartSchema)]).optional(),
+  healing: damagePartSchema.optional(),
+  saveAbility: z.union([z.string(), z.array(z.string())]).optional().describe("e.g., 'dex', 'con', 'wis'"),
+  saveDc: z.number().optional(),
+  onSave: z.enum(["half", "none", "full"]).optional(),
+  recharge: z.union([z.number(), z.string()]).optional().describe("Recharge minimum d6 roll (e.g., 5 for Recharge 5-6)"),
+  uses: z
+    .object({
+      max: z.union([z.number(), z.string()]),
+      period: z.string().optional().describe("e.g., 'lr', 'sr', 'day', 'recharge'"),
+      formula: z.string().optional()
+    })
+    .optional()
+});
+
+const traitListSchema = z.union([
+  z.array(z.string()),
+  z.string(),
+  z.object({
+    value: z.array(z.string()).optional(),
+    custom: z.string().optional(),
+    bypasses: z.array(z.string()).optional()
+  })
+]);
+
+export const dnd5eShorthandSchema = z
   .object({
     abilities: z
       .record(z.union([z.number(), z.record(z.unknown())]))
       .optional()
-      .describe("Ability scores for dnd5e/Dark Matter (e.g., { str: 14, dex: 16, con: 12, int: 15, wis: 10, cha: 13 })"),
+      .describe("Ability scores (e.g., { str: 14, dex: 16, con: 12, int: 15, wis: 10, cha: 13 })"),
+    saves: z
+      .array(z.string())
+      .optional()
+      .describe("Proficient saving throws (e.g., ['con', 'int', 'wis', 'cha'])"),
+    skills: z
+      .record(z.union([z.number(), z.record(z.unknown())]))
+      .optional()
+      .describe("Skill proficiencies (1=prof, 2=expertise). Supports Dark Matter skills: dat/data, pil/piloting, tec/technology"),
     hp: z
       .union([
         z.number(),
@@ -23,13 +82,48 @@ const dnd5eShorthandSchema = z
     speed: z.union([z.number(), z.record(z.unknown())]).optional(),
     cr: z.number().optional(),
     size: z.string().optional().describe("e.g., 'tiny', 'sm', 'med', 'lg', 'huge', 'grg'"),
-    creatureType: z.string().optional().describe("e.g., 'humanoid', 'construct', 'aberration'"),
+    creatureType: z.union([z.string(), z.record(z.unknown())]).optional().describe("e.g., 'humanoid', 'construct', 'aberration', 'plant', 'monstrosity', 'ooze'"),
+    subtype: z.string().optional().describe("e.g., 'vect', 'amoeboid', 'avia-ra', 'nautilid', 'skathári', 'human'"),
     alignment: z.string().optional(),
+    di: traitListSchema.optional().describe("Damage immunities"),
+    dr: traitListSchema.optional().describe("Damage resistances"),
+    dv: traitListSchema.optional().describe("Damage vulnerabilities"),
+    ci: traitListSchema.optional().describe("Condition immunities"),
+    languages: z
+      .union([
+        z.array(z.string()),
+        z.string(),
+        z.object({
+          value: z.array(z.string()).optional(),
+          custom: z.string().optional(),
+          telepathy: z.number().optional(),
+          telepathyUnits: z.string().optional()
+        })
+      ])
+      .optional(),
+    spellcasting: z
+      .union([
+        z.string(),
+        z.object({
+          ability: z.string().optional(),
+          level: z.number().optional(),
+          slots: z.record(z.number()).optional()
+        })
+      ])
+      .optional(),
     biography: z.string().optional().describe("Markdown or HTML biography / GM notes"),
     senses: z.record(z.unknown()).optional()
   })
   .optional()
-  .describe("Optional friendly shorthand fields (auto-mapped when running dnd5e / Dark Matter 5e; ignored by generic systems)");
+  .describe("Friendly shorthand fields auto-mapped for dnd5e / Dark Matter 5e");
+
+export function normalizeActionsMarkdown(actions?: Array<z.infer<typeof dnd5eActionSchema>>) {
+  if (!Array.isArray(actions)) return undefined;
+  return actions.map((a) => ({
+    ...a,
+    descriptionHtml: a.description ? markdownToFoundryHtml(a.description) : undefined
+  }));
+}
 
 export function registerActorTools(server: McpServer, bridge: FoundryBridge, defaultUploadDir: string) {
   server.tool(
@@ -65,10 +159,10 @@ export function registerActorTools(server: McpServer, bridge: FoundryBridge, def
 
   server.tool(
     "foundry_create_actor",
-    "Create a new Actor (works system-agnostically with raw 'system' data, and supports convenient shorthand fields for dnd5e / Dark Matter 5e). Optionally uploads a local portrait/token image from your PC.",
+    "Create a new Actor in the Foundry world with dnd5e / Dark Matter shorthand, clickable actions, and optional Compendium items or local portrait upload.",
     {
       name: z.string(),
-      type: z.string().optional().describe("Actor type (defaults to 'npc' in dnd5e or first valid system type)"),
+      type: z.string().optional().describe("Actor type (defaults to 'npc' in dnd5e)"),
       img: z.string().optional().describe("Existing Foundry Data/ image path for portrait/token"),
       portraitLocalFilePath: z
         .string()
@@ -76,11 +170,13 @@ export function registerActorTools(server: McpServer, bridge: FoundryBridge, def
         .describe("Optional local image file on your PC to auto-upload and assign as the actor portrait and token texture"),
       folderPath: z.string().optional().describe("Sidebar folder path (e.g., 'NPCs/Station Alpha')"),
       shorthand: dnd5eShorthandSchema,
-      system: z.record(z.unknown()).optional().describe("Raw system-specific data overrides (e.g., Dark Matter 5e ship/skill/cyberware fields)"),
+      system: z.record(z.unknown()).optional().describe("Raw system-specific data overrides"),
       prototypeToken: z.record(z.unknown()).optional(),
-      items: z.array(z.record(z.unknown())).optional().describe("Optional embedded Item documents to create on the actor")
+      actions: z.array(dnd5eActionSchema).optional().describe("Friendly dnd5e v5 actions, attacks, saves, reactions, and traits"),
+      compendiumItemUuids: z.array(z.string()).optional().describe("Compendium Item/Spell UUIDs to embed on the actor"),
+      items: z.array(z.record(z.unknown())).optional().describe("Optional raw embedded Item documents to create on the actor")
     },
-    async ({ portraitLocalFilePath, shorthand, ...rest }) => {
+    async ({ portraitLocalFilePath, shorthand, actions, ...rest }) => {
       let imgPath = rest.img;
       let protoToken = rest.prototypeToken;
 
@@ -115,7 +211,8 @@ export function registerActorTools(server: McpServer, bridge: FoundryBridge, def
           ...rest,
           img: imgPath,
           prototypeToken: protoToken,
-          shorthand: normalizedShorthand
+          shorthand: normalizedShorthand,
+          actions: normalizeActionsMarkdown(actions)
         })
       );
     }

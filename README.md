@@ -74,7 +74,7 @@ Then inside your world:
 | **Auto Map Notes** | `foundry_place_map_notes`, `foundry_list_map_notes`, `foundry_update_map_note`, `foundry_delete_map_note` |
 | **Journals** | `foundry_list_journals`, `foundry_get_journal`, `foundry_search_journals`, `foundry_create_journal`, `foundry_upsert_journal_page`, `foundry_delete_journal`, `foundry_show_journal` |
 | **Actors & Tokens** | `foundry_list_actors`, `foundry_get_actor`, `foundry_search_actors`, `foundry_create_actor`, `foundry_update_actor`, `foundry_delete_actor`, `foundry_manage_actor_items`, `foundry_list_tokens`, `foundry_place_tokens`, `foundry_move_token`, `foundry_update_token`, `foundry_delete_token` |
-| **Compendiums** | `foundry_list_compendiums`, `foundry_search_compendium`, `foundry_import_from_compendium` |
+| **Compendiums** | `foundry_list_compendiums`, `foundry_search_compendium`, `foundry_get_compendium_document`, `foundry_create_compendium`, `foundry_upsert_compendium_actor`, `foundry_delete_compendium_document`, `foundry_import_from_compendium` |
 | **Custom / Extensible** | `foundry_list_macros`, `foundry_run_macro`, `foundry_create_macro`, `foundry_execute_script` |
 
 ### Auto Map Note Placement Workflow

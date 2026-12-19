@@ -40,6 +40,8 @@ export const actorHandlers = {
     shorthand,
     system,
     prototypeToken,
+    actions,
+    compendiumItemUuids,
     items
   } = {}) => {
     if (!name) throw new Error("name is required");
@@ -63,9 +65,27 @@ export const actorHandlers = {
 
     const actor = await Actor.create(actorData);
 
-    let itemsCreated = 0;
+    const embedded = [];
+    if (Array.isArray(compendiumItemUuids)) {
+      for (const itemUuid of compendiumItemUuids) {
+        if (!itemUuid) continue;
+        const itemDoc = await fromUuid(itemUuid);
+        if (!itemDoc) throw new Error(`Compendium item UUID not found: "${itemUuid}"`);
+        const obj = itemDoc.toObject();
+        delete obj._id;
+        embedded.push(obj);
+      }
+    }
+    if (Array.isArray(actions) && actions.length > 0 && typeof adapter.buildItemsFromActions === "function") {
+      embedded.push(...adapter.buildItemsFromActions(actions));
+    }
     if (Array.isArray(items) && items.length > 0) {
-      const createdItems = await actor.createEmbeddedDocuments("Item", items);
+      embedded.push(...items);
+    }
+
+    let itemsCreated = 0;
+    if (embedded.length > 0) {
+      const createdItems = await actor.createEmbeddedDocuments("Item", embedded);
       itemsCreated = createdItems.length;
     }
 
