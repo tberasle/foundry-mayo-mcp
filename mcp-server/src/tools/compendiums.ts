@@ -68,7 +68,9 @@ export function registerCompendiumTools(server: McpServer, bridge: FoundryBridge
       actions: z.array(dnd5eActionSchema).optional().describe("Friendly dnd5e v5 actions, attacks, saves, heals, reactions, and traits"),
       compendiumItemUuids: z.array(z.string()).optional().describe("Existing Compendium Item/Spell UUIDs to embed onto this actor"),
       items: z.array(z.record(z.unknown())).optional().describe("Optional raw embedded Item objects"),
-      overwrite: z.boolean().optional().describe("Replace if an actor with the same name already exists in the pack (default true)")
+      overwrite: z.boolean().optional().describe("Replace if an actor with the same name already exists in the pack (default true)"),
+      batch: z.string().optional().describe("Optional MCP provenance batch tag for easy audit/revert (e.g., 'darkmatter-5e-v1')"),
+      source: z.string().optional().describe("Optional MCP provenance source tag")
     },
     async ({ shorthand, actions, ...rest }) => {
       const normalizedShorthand = shorthand

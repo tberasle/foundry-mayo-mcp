@@ -1,5 +1,5 @@
 import { getSystemAdapter } from "../adapters/index.mjs";
-import { normalizeDataPath, resolveOrCreateFolder } from "../utils.mjs";
+import { mcpGeneratedFlags, normalizeDataPath, resolveOrCreateFolder } from "../utils.mjs";
 
 function getCompendiumCollectionClass() {
   return foundry?.documents?.collections?.CompendiumCollection ?? globalThis.CompendiumCollection;
@@ -38,7 +38,8 @@ async function resolveOrCreateCompendiumFolder(pack, folderPath, { color, create
       const folderData = {
         name,
         type: pack.documentName,
-        folder: parentId
+        folder: parentId,
+        flags: mcpGeneratedFlags({ source: "compendium-folder" })
       };
       if (color && i === segments.length - 1) {
         folderData.color = color;
@@ -178,7 +179,9 @@ export const compendiumHandlers = {
     actions,
     compendiumItemUuids,
     items,
-    overwrite = true
+    overwrite = true,
+    batch,
+    source
   } = {}) => {
     if (!name) throw new Error("name is required.");
     const pack = resolvePack(packId);
@@ -208,6 +211,11 @@ export const compendiumHandlers = {
       system,
       prototypeToken
     });
+    actorData.flags = foundry.utils.mergeObject(
+      actorData.flags ?? {},
+      mcpGeneratedFlags({ batch, source: source || "compendium-actor" }),
+      { inplace: false }
+    );
 
     // Assemble embedded items from compendiumItemUuids + friendly actions + raw items
     const embeddedItems = [];

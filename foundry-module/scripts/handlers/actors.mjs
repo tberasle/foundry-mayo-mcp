@@ -1,5 +1,5 @@
 import { getSystemAdapter } from "../adapters/index.mjs";
-import { getFolderPath, resolveOrCreateFolder } from "../utils.mjs";
+import { getFolderPath, mcpGeneratedFlags, resolveOrCreateFolder } from "../utils.mjs";
 
 export const actorHandlers = {
   "actors.list": async ({ type, folderPath, limit = 100 } = {}) => {
@@ -42,7 +42,9 @@ export const actorHandlers = {
     prototypeToken,
     actions,
     compendiumItemUuids,
-    items
+    items,
+    batch,
+    source
   } = {}) => {
     if (!name) throw new Error("name is required");
     const adapter = getSystemAdapter();
@@ -62,6 +64,7 @@ export const actorHandlers = {
       system,
       prototypeToken
     });
+    actorData.flags = foundry.utils.mergeObject(actorData.flags ?? {}, mcpGeneratedFlags({ batch, source: source || "actor" }), { inplace: false });
 
     const actor = await Actor.create(actorData);
 

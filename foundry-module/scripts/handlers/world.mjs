@@ -1,5 +1,5 @@
 import { getSystemAdapter } from "../adapters/index.mjs";
-import { MODULE_ID } from "../utils.mjs";
+import { getFolderPath, MODULE_ID } from "../utils.mjs";
 
 export const worldHandlers = {
   "world.status": async () => {
@@ -258,5 +258,134 @@ export const worldHandlers = {
       result: roll.result,
       messageId
     };
+  },
+
+  "world.list_generated": async ({ types, batch, packId } = {}) => {
+    const allowedTypes =
+      Array.isArray(types) && types.length > 0
+        ? types
+        : ["Scene", "Actor", "JournalEntry", "Macro", "Folder"];
+    const collections = {
+      Scene: () => game.scenes.contents,
+      Actor: () => game.actors.contents,
+      JournalEntry: () => game.journal.contents,
+      Macro: () => game.macros.contents,
+      Folder: () => game.folders.contents
+    };
+
+    const matchesBatch = (doc) => {
+      const flag = doc.flags?.[MODULE_ID];
+      if (!flag?.generated) return false;
+      if (batch && String(flag.batch ?? "") !== String(batch)) return false;
+      return true;
+    };
+
+    const results = [];
+
+    if (packId) {
+      const pack =
+        game.packs.get(packId) ??
+        game.packs.find((p) => p.metadata.label.toLowerCase() === String(packId).toLowerCase());
+      if (!pack) throw new Error(`Compendium pack not found: "${packId}"`);
+      const docs = await pack.getDocuments();
+      for (const doc of docs) {
+        if (matchesBatch(doc)) {
+          const flag = doc.flags[MODULE_ID];
+          results.push({
+            scope: "compendium",
+            packId: pack.collection,
+            type: doc.documentName,
+            id: doc.id,
+            uuid: doc.uuid,
+            name: doc.name,
+            folder: doc.folder?.name ?? null,
+            batch: flag.batch ?? null,
+            source: flag.source ?? null,
+            createdAt: flag.createdAt ?? null
+          });
+        }
+      }
+      return { packId: pack.collection, count: results.length, documents: results };
+    }
+
+    for (const typeName of allowedTypes) {
+      const getter = collections[typeName];
+      if (!getter) continue;
+      for (const doc of getter()) {
+        if (matchesBatch(doc)) {
+          const flag = doc.flags[MODULE_ID];
+          results.push({
+            scope: "world",
+            type: typeName,
+            id: doc.id,
+            uuid: doc.uuid,
+            name: doc.name,
+            folder: typeName === "Folder" ? getFolderPath(doc) : doc.folder ? getFolderPath(doc.folder) : null,
+            batch: flag.batch ?? null,
+            source: flag.source ?? null,
+            createdAt: flag.createdAt ?? null
+          });
+        }
+      }
+    }
+
+    return { scope: "world", count: results.length, documents: results };
+  },
+
+  "world.cleanup_generated": async ({ types, batch, packId, dryRun = true, confirm } = {}) => {
+    const listed = await worldHandlers["world.list_generated"]({ types, batch, packId });
+    if (dryRun) {
+      return {
+        dryRun: true,
+        wouldDeleteCount: listed.count,
+        documents: listed.documents,
+        hint: "Re-run with dryRun: false and confirm: 'DELETE_GENERATED' to permanently delete ONLY these MCP-tagged documents."
+      };
+    }
+
+    if (confirm !== "DELETE_GENERATED") {
+      throw new Error("Safety interlock: pass confirm: 'DELETE_GENERATED' with dryRun: false to delete MCP-tagged documents.");
+    }
+
+    const deleted = [];
+    if (packId) {
+      const pack =
+        game.packs.get(packId) ??
+        game.packs.find((p) => p.metadata.label.toLowerCase() === String(packId).toLowerCase());
+      if (!pack) throw new Error(`Compendium pack not found: "${packId}"`);
+      if (pack.locked) throw new Error(`Compendium "${pack.collection}" is locked.`);
+      for (const item of listed.documents) {
+        const doc = await pack.getDocument(item.id);
+        if (doc?.flags?.[MODULE_ID]?.generated === true) {
+          await doc.delete();
+          deleted.push(item);
+        }
+      }
+      return { dryRun: false, deletedCount: deleted.length, deleted };
+    }
+
+    // Delete non-folder documents first, then folders deepest-first
+    const nonFolders = listed.documents.filter((d) => d.type !== "Folder");
+    const folders = listed.documents
+      .filter((d) => d.type === "Folder")
+      .sort((a, b) => (b.folder?.split("/").length ?? 0) - (a.folder?.split("/").length ?? 0));
+
+    const colMap = {
+      Scene: () => game.scenes,
+      Actor: () => game.actors,
+      JournalEntry: () => game.journal,
+      Macro: () => game.macros,
+      Folder: () => game.folders
+    };
+
+    for (const item of [...nonFolders, ...folders]) {
+      const doc = colMap[item.type]?.()?.get(item.id);
+      if (doc?.flags?.[MODULE_ID]?.generated === true) {
+        await doc.delete();
+        deleted.push(item);
+      }
+    }
+
+    return { dryRun: false, deletedCount: deleted.length, deleted };
   }
 };

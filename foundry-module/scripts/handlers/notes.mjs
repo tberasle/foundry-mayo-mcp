@@ -1,4 +1,4 @@
-import { resolveOrCreateFolder, resolveScene, resolveSceneCoordinates } from "../utils.mjs";
+import { mcpGeneratedFlags, resolveOrCreateFolder, resolveScene, resolveSceneCoordinates } from "../utils.mjs";
 
 export const noteHandlers = {
   "notes.list": async ({ sceneId } = {}) => {
@@ -61,7 +61,8 @@ export const noteHandlers = {
       if (!journal) {
         journal = await JournalEntry.create({
           name: targetName,
-          folder: folderId
+          folder: folderId,
+          flags: mcpGeneratedFlags({ source: "map-notes" })
         });
       }
     }
@@ -112,7 +113,8 @@ export const noteHandlers = {
         iconSize: item.iconSize ?? defaultIconSize,
         fontSize: item.fontSize ?? defaultFontSize,
         textColor: item.textColor || "#FFFFFF",
-        global: item.global ?? defaultGlobal
+        global: item.global ?? defaultGlobal,
+        flags: mcpGeneratedFlags({ source: "map-note" })
       });
     }
 

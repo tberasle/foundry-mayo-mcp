@@ -1,6 +1,7 @@
 import {
   getFolderPath,
   getSceneImageRect,
+  mcpGeneratedFlags,
   resolveOrCreateFolder,
   resolveScene,
   resolveSceneCoordinates
@@ -166,6 +167,7 @@ export const sceneHandlers = {
         },
         fog: fogConfig,
         ...(darkness !== undefined ? { environment: { darknessLevel: Number(darkness) } } : {}),
+        flags: mcpGeneratedFlags({ source: "scene" }),
         ...(extraData && typeof extraData === "object" ? extraData : {})
       },
       { inplace: false }

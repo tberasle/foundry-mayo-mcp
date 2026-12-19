@@ -1,6 +1,20 @@
 export const MODULE_ID = "foundry-mayo-mcp";
 
 /**
+ * Standard Foundry document flags stamping every MCP-generated document for safe audit & cleanup.
+ */
+export function mcpGeneratedFlags({ batch, source } = {}) {
+  return {
+    [MODULE_ID]: {
+      generated: true,
+      createdAt: new Date().toISOString(),
+      ...(batch ? { batch: String(batch) } : {}),
+      ...(source ? { source: String(source) } : {})
+    }
+  };
+}
+
+/**
  * Returns the Foundry v14 FilePicker implementation without triggering legacy global deprecation warnings.
  */
 export function getFilePicker() {
@@ -178,7 +192,8 @@ export async function resolveOrCreateFolder(folderPath, type, { color, createMis
       const folderData = {
         name,
         type,
-        folder: parentId
+        folder: parentId,
+        flags: mcpGeneratedFlags({ source: "folder" })
       };
       if (color && i === segments.length - 1) {
         folderData.color = color;

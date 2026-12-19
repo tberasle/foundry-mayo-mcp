@@ -1,4 +1,4 @@
-import { getFolderPath, resolveOrCreateFolder } from "../utils.mjs";
+import { getFolderPath, mcpGeneratedFlags, resolveOrCreateFolder } from "../utils.mjs";
 
 export const journalHandlers = {
   "journals.list": async ({ folderPath } = {}) => {
@@ -91,6 +91,7 @@ export const journalHandlers = {
       name,
       folder: folderId,
       pages: pageDocs,
+      flags: mcpGeneratedFlags({ source: "journal" }),
       ...(ownership ? { ownership } : {})
     });
 

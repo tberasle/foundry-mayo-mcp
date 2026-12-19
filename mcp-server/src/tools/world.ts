@@ -83,4 +83,34 @@ export function registerWorldTools(server: McpServer, bridge: FoundryBridge) {
     },
     async (params) => jsonResult(await bridge.request("dice.roll", params))
   );
+
+  server.tool(
+    "foundry_list_generated",
+    "Audit and list all Foundry documents tagged as MCP-generated (flags['foundry-mayo-mcp'].generated = true) across the World or a specific Compendium pack, leaving human-created content untouched.",
+    {
+      types: z
+        .array(z.enum(["Scene", "Actor", "JournalEntry", "Macro", "Folder"]))
+        .optional()
+        .describe("Optional document types to scan (defaults to all)"),
+      batch: z.string().optional().describe("Optional batch tag filter (e.g., 'darkmatter-5e-v1')"),
+      packId: z.string().optional().describe("Optional world Compendium pack ID or label to inspect instead of World documents")
+    },
+    async (params) => jsonResult(await bridge.request("world.list_generated", params))
+  );
+
+  server.tool(
+    "foundry_cleanup_generated",
+    "Safely preview (dryRun: true default) or delete ONLY MCP-generated documents tagged with flags['foundry-mayo-mcp'].generated = true. Never touches human-entered content.",
+    {
+      types: z.array(z.enum(["Scene", "Actor", "JournalEntry", "Macro", "Folder"])).optional(),
+      batch: z.string().optional().describe("Optional batch tag filter so you can revert a single generation batch"),
+      packId: z.string().optional().describe("Optional world Compendium pack ID or label"),
+      dryRun: z.boolean().optional().describe("Preview matches without deleting (default true)"),
+      confirm: z
+        .string()
+        .optional()
+        .describe("Required safety interlock when dryRun is false: must be exact string 'DELETE_GENERATED'")
+    },
+    async (params) => jsonResult(await bridge.request("world.cleanup_generated", params))
+  );
 }

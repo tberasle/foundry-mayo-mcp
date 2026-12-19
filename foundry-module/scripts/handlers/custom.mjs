@@ -1,4 +1,4 @@
-import { MODULE_ID } from "../utils.mjs";
+import { mcpGeneratedFlags, MODULE_ID } from "../utils.mjs";
 
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 
@@ -35,6 +35,7 @@ export const customHandlers = {
       name,
       type,
       command,
+      flags: mcpGeneratedFlags({ source: "macro" }),
       ...(img ? { img } : {})
     });
     return { id: created.id, name: created.name, type: created.type };
