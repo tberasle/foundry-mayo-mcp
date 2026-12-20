@@ -44,6 +44,7 @@ export function registerSceneTools(server: McpServer, bridge: FoundryBridge, def
       tokenVision: z.boolean().optional().describe("Enable token vision (default true)"),
       fogExploration: z.boolean().optional().describe("Enable fog of war exploration (default true)"),
       darkness: z.number().min(0).max(1).optional().describe("Darkness level 0.0 (day) to 1.0 (pitch black)"),
+      globalLight: z.boolean().optional().describe("Enable global illumination (recommended true for outdoor daytime/twilight surface maps)"),
       templateScene: z.string().optional().describe("Optional existing scene ID or name to copy base settings from")
     },
     async ({ localFilePath, uploadDir, filename, ...sceneOpts }) => {
@@ -138,6 +139,7 @@ export function registerSceneTools(server: McpServer, bridge: FoundryBridge, def
       tokenVision: z.boolean().optional(),
       fogExploration: z.boolean().optional(),
       darkness: z.number().min(0).max(1).optional(),
+      globalLight: z.boolean().optional(),
       folderPath: z.string().optional(),
       templateScene: z.string().optional()
     },

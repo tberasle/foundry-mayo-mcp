@@ -3,7 +3,9 @@
  * If the input already looks like HTML (starts with an HTML tag), it is returned as-is.
  */
 export function markdownToFoundryHtml(input: string): string {
-  const trimmed = input.trim();
+  // Normalize literal escaped "\n" / "\r\n" sequences (common when JSON strings get double-escaped)
+  const unescaped = String(input ?? "").replace(/\\r\\n/g, "\n").replace(/\\n/g, "\n");
+  const trimmed = unescaped.trim();
   if (!trimmed) return "";
   if (/^<(p|h[1-6]|div|ul|ol|blockquote|table|section|article)\b/i.test(trimmed)) {
     return trimmed;

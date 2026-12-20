@@ -1,6 +1,6 @@
 {
   "name": "foundry-mayo-mcp",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Self-hosted local MCP server and WebSocket bridge for Foundry VTT v14 (Antigravity & Gemini compatible)",
   "type": "module",
   "main": "dist/index.js",

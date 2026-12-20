@@ -119,7 +119,7 @@ export const compendiumHandlers = {
     };
   },
 
-  "compendiums.create_pack": async ({ label, name, type = "Actor", system } = {}) => {
+  "compendiums.create_pack": async ({ label, name, type = "Actor", system, folderName, folderColor } = {}) => {
     if (!label) throw new Error("label is required.");
     const slug =
       name ||
@@ -129,7 +129,7 @@ export const compendiumHandlers = {
         .replace(/^-+|-+$/g, "");
 
     const expectedCollection = `world.${slug}`;
-    const existing =
+    let pack =
       game.packs.get(expectedCollection) ??
       game.packs.find(
         (p) =>
@@ -138,30 +138,37 @@ export const compendiumHandlers = {
           p.metadata.label.toLowerCase() === String(label).toLowerCase()
       );
 
-    if (existing) {
-      return {
-        created: false,
-        collection: existing.collection,
-        label: existing.metadata.label,
-        type: existing.documentName,
-        locked: existing.locked
-      };
+    let created = false;
+    if (!pack) {
+      const CompendiumCls = getCompendiumCollectionClass();
+      pack = await CompendiumCls.createCompendium({
+        label,
+        name: slug,
+        type,
+        system: system || game.system.id
+      });
+      created = true;
     }
 
-    const CompendiumCls = getCompendiumCollectionClass();
-    const pack = await CompendiumCls.createCompendium({
-      label,
-      name: slug,
-      type,
-      system: system || game.system.id
-    });
+    let compendiumFolderId = pack.folder?.id ?? null;
+    if (folderName) {
+      const folder = await resolveOrCreateFolder(folderName, "Compendium", {
+        color: folderColor,
+        createMissing: true
+      });
+      if (folder && pack.folder?.id !== folder.id) {
+        await pack.setFolder(folder.id);
+        compendiumFolderId = folder.id;
+      }
+    }
 
     return {
-      created: true,
+      created,
       collection: pack.collection,
       label: pack.metadata.label,
       type: pack.documentName,
-      locked: pack.locked
+      locked: pack.locked,
+      folderId: compendiumFolderId
     };
   },
 
@@ -285,6 +292,141 @@ export const compendiumHandlers = {
       hp: doc.system?.attributes?.hp?.max ?? null,
       ac: doc.system?.attributes?.ac?.flat ?? doc.system?.attributes?.ac?.value ?? null,
       itemCount: doc.items?.size ?? 0
+    };
+  },
+
+  "compendiums.upsert_item": async ({
+    packId,
+    documentId,
+    name,
+    type = "loot",
+    img,
+    folderPath,
+    folderColor,
+    descriptionHtml,
+    quantity = 1,
+    weight,
+    price,
+    rarity,
+    subtype,
+    properties,
+    uses,
+    action,
+    system,
+    overwrite = true,
+    batch,
+    source
+  } = {}) => {
+    if (!name) throw new Error("name is required.");
+    const pack = resolvePack(packId);
+    if (pack.documentName !== "Item") {
+      throw new Error(`Compendium "${pack.collection}" is of type "${pack.documentName}", expected "Item".`);
+    }
+    if (pack.locked) {
+      throw new Error(`Compendium "${pack.collection}" is locked. Unlock it first or target a world compendium.`);
+    }
+
+    let folderId = null;
+    if (folderPath) {
+      const folder = await resolveOrCreateCompendiumFolder(pack, folderPath, {
+        color: folderColor,
+        createMissing: true
+      });
+      folderId = folder?.id ?? null;
+    }
+
+    const defaultIcons = {
+      loot: "icons/commodities/treasure/token-gold-gem-purple.webp",
+      consumable: "icons/consumables/potions/vial-cork-glowing-teal.webp",
+      weapon: "icons/weapons/guns/pistol-auto-tech-teal.webp",
+      equipment: "icons/equipment/neck/amulet-gold-sun.webp",
+      tool: "icons/tools/hand/wrench-steel-grey.webp",
+      container: "icons/containers/chest/chest-reinforced-steel.webp"
+    };
+
+    const sysData = {
+      description: { value: descriptionHtml ?? "" },
+      quantity: Number(quantity ?? 1),
+      ...(weight !== undefined ? { weight: typeof weight === "number" ? { value: weight, units: "lb" } : weight } : {}),
+      ...(price !== undefined
+        ? { price: typeof price === "number" ? { value: price, denomination: "gp" } : price }
+        : {}),
+      ...(rarity !== undefined ? { rarity: String(rarity) } : {}),
+      ...(subtype ? { type: { value: String(subtype) } } : {}),
+      ...(Array.isArray(properties) && properties.length > 0 ? { properties } : {})
+    };
+
+    if (uses && typeof uses === "object") {
+      sysData.uses = {
+        max: String(uses.max ?? 1),
+        spent: 0,
+        ...(uses.autoDestroy !== undefined ? { autoDestroy: Boolean(uses.autoDestroy) } : {}),
+        ...(uses.period
+          ? { recovery: [{ period: String(uses.period), type: "recoverAll" }] }
+          : {})
+      };
+    }
+
+    // Optional clickable dnd5e v5 activity (healing, save, attack, utility) built via adapter
+    const adapter = getSystemAdapter();
+    if (action && typeof adapter.buildItemsFromActions === "function") {
+      const built = adapter.buildItemsFromActions([{ ...action, name, descriptionHtml }]);
+      const first = built[0];
+      if (first?.system?.activities) {
+        sysData.activities = first.system.activities;
+      }
+      if (first?.system?.damage && !sysData.damage) {
+        sysData.damage = first.system.damage;
+      }
+      if (first?.system?.range && !sysData.range) {
+        sysData.range = first.system.range;
+      }
+    }
+
+    const mergedSystem = foundry.utils.mergeObject(sysData, system ?? {}, { inplace: false });
+    const itemData = {
+      name,
+      type,
+      img: img || defaultIcons[type] || defaultIcons.loot,
+      ...(folderId ? { folder: folderId } : {}),
+      system: mergedSystem,
+      flags: mcpGeneratedFlags({ batch, source: source || "compendium-item" })
+    };
+
+    const index = await pack.getIndex();
+    let existingEntry = documentId ? index.get(documentId) : null;
+    if (!existingEntry) {
+      existingEntry = index.find((e) => e.name.toLowerCase() === String(name).toLowerCase());
+    }
+
+    let actionTaken = "created";
+    if (existingEntry) {
+      if (!overwrite) {
+        return {
+          action: "skipped",
+          id: existingEntry._id,
+          uuid: existingEntry.uuid ?? `Compendium.${pack.collection}.Item.${existingEntry._id}`,
+          name: existingEntry.name,
+          packId: pack.collection
+        };
+      }
+      const existingDoc = await pack.getDocument(existingEntry._id);
+      if (existingDoc) {
+        await existingDoc.delete();
+        actionTaken = "replaced";
+      }
+    }
+
+    const doc = await Item.create(itemData, { pack: pack.collection });
+    return {
+      action: actionTaken,
+      id: doc.id,
+      uuid: doc.uuid,
+      name: doc.name,
+      type: doc.type,
+      packId: pack.collection,
+      folderPath: folderPath ?? null,
+      img: doc.img
     };
   },
 

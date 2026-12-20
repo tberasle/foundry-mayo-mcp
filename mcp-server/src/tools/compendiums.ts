@@ -46,7 +46,9 @@ export function registerCompendiumTools(server: McpServer, bridge: FoundryBridge
       label: z.string().describe("Display name of the compendium pack (e.g., 'DarkMatter Generated')"),
       name: z.string().optional().describe("Optional machine slug (auto-generated from label if omitted)"),
       type: z.enum(["Actor", "Item", "JournalEntry", "Scene", "RollTable", "Macro"]).default("Actor"),
-      system: z.string().optional().describe("Optional system ID (defaults to current world system, e.g., 'dnd5e')")
+      system: z.string().optional().describe("Optional system ID (defaults to current world system, e.g., 'dnd5e')"),
+      folderName: z.string().optional().describe("Optional Compendium sidebar folder name to organize related packs together"),
+      folderColor: z.string().optional().describe("Optional hex color for newly created Compendium sidebar folder")
     },
     async (params) => jsonResult(await bridge.request("compendiums.create_pack", params))
   );
@@ -85,6 +87,55 @@ export function registerCompendiumTools(server: McpServer, bridge: FoundryBridge
           ...rest,
           shorthand: normalizedShorthand,
           actions: normalizeActionsMarkdown(actions)
+        })
+      );
+    }
+  );
+
+  server.tool(
+    "foundry_upsert_compendium_item",
+    "Create or replace a draggable dnd5e / Dark Matter Item (loot, consumable, weapon, equipment, tool, relic) directly inside an unlocked world Item Compendium pack, returning its clickable @UUID reference.",
+    {
+      packId: z.string().describe("Target world Item compendium collection ID or exact label (e.g., 'world.darkmatter-generated-loot')"),
+      documentId: z.string().optional().describe("Optional existing compendium Item ID to replace"),
+      name: z.string(),
+      type: z.enum(["loot", "consumable", "weapon", "equipment", "tool", "container"]).default("loot"),
+      img: z.string().optional().describe("Foundry Data/ or core icon path"),
+      folderPath: z.string().optional().describe("Nested folder path inside the Item compendium (e.g., 'Loot/Relics & Plot Items')"),
+      folderColor: z.string().optional().describe("Optional hex color for newly created compendium folder"),
+      description: z.string().optional().describe("Markdown or HTML item description"),
+      quantity: z.number().int().min(1).optional(),
+      weight: z.union([z.number(), z.record(z.unknown())]).optional().describe("Weight in lbs (number) or Foundry weight object"),
+      price: z.union([z.number(), z.record(z.unknown())]).optional().describe("Value in gp/credits (number) or { value, denomination }"),
+      rarity: z.enum(["", "common", "uncommon", "rare", "veryRare", "legendary", "artifact"]).optional(),
+      subtype: z.string().optional().describe("Item subtype (e.g., 'potion', 'trinket', 'art', 'gear', 'simpleM', 'martialR', 'ammo')"),
+      properties: z.array(z.string()).optional().describe("Item properties (e.g., ['mgc', 'fin', 'thr'])"),
+      uses: z
+        .object({
+          max: z.union([z.number(), z.string()]),
+          period: z.string().optional(),
+          autoDestroy: z.boolean().optional()
+        })
+        .optional(),
+      action: dnd5eActionSchema.optional().describe("Optional clickable dnd5e v5 activity (e.g., healing roll, grenade save, weapon attack)"),
+      system: z.record(z.unknown()).optional().describe("Optional raw Foundry system overrides"),
+      overwrite: z.boolean().optional().describe("Replace if an item with the same name already exists in the pack (default true)"),
+      batch: z.string().optional().describe("Optional MCP provenance batch tag"),
+      source: z.string().optional().describe("Optional MCP provenance source tag")
+    },
+    async ({ description, action, ...rest }) => {
+      const descriptionHtml = description ? markdownToFoundryHtml(description) : "";
+      const normalizedAction = action
+        ? {
+            ...action,
+            descriptionHtml: action.description ? markdownToFoundryHtml(action.description) : descriptionHtml
+          }
+        : undefined;
+      return jsonResult(
+        await bridge.request("compendiums.upsert_item", {
+          ...rest,
+          descriptionHtml,
+          action: normalizedAction
         })
       );
     }

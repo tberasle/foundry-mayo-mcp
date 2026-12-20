@@ -126,6 +126,7 @@ export const sceneHandlers = {
     tokenVision = true,
     fogExploration = true,
     darkness,
+    globalLight,
     folderPath,
     templateScene,
     walls,
@@ -180,7 +181,16 @@ export const sceneHandlers = {
           units: gridUnits
         },
         fog: fogConfig,
-        ...(darkness !== undefined ? { environment: { darknessLevel: Number(darkness) } } : {}),
+        ...(darkness !== undefined || globalLight !== undefined
+          ? {
+              environment: {
+                ...(darkness !== undefined ? { darknessLevel: Number(darkness) } : {}),
+                ...(globalLight !== undefined
+                  ? { globalLight: { enabled: Boolean(globalLight), bright: Boolean(globalLight) } }
+                  : {})
+              }
+            }
+          : {}),
         flags: mcpGeneratedFlags({ source: "scene" }),
         ...(extraData && typeof extraData === "object" ? extraData : {})
       },

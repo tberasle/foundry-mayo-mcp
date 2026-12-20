@@ -262,7 +262,8 @@ export class Dnd5eSystemAdapter extends BaseSystemAdapter {
 
     if (shorthand.biography !== undefined) {
       out.details = out.details ?? {};
-      out.details.biography = { value: String(shorthand.biography) };
+      const cleanedBio = String(shorthand.biography).replace(/\\r\\n/g, "\n").replace(/\\n/g, "\n");
+      out.details.biography = { value: cleanedBio };
     }
 
     return out;
@@ -279,7 +280,8 @@ export class Dnd5eSystemAdapter extends BaseSystemAdapter {
     for (const spec of actions) {
       if (!spec || !spec.name) continue;
       const kind = String(spec.kind ?? "trait").toLowerCase();
-      const descHtml = spec.descriptionHtml ?? (spec.description ? `<p>${spec.description}</p>` : "");
+      const rawDesc = spec.description ? String(spec.description).replace(/\\r\\n/g, "\n").replace(/\\n/g, "\n") : "";
+      const descHtml = spec.descriptionHtml ?? (rawDesc ? `<p>${rawDesc.replace(/\n+/g, "</p><p>")}</p>` : "");
 
       const uses = {};
       if (spec.uses) {
