@@ -24,12 +24,14 @@ export function registerCustomTools(server: McpServer, bridge: FoundryBridge) {
 
   server.tool(
     "foundry_create_macro",
-    "Create a new Foundry script or chat Macro.",
+    "Create or update a Foundry script or chat Macro (with optional playerUsable permission so all players can put it on their hotbar).",
     {
       name: z.string(),
       command: z.string(),
       type: z.enum(["script", "chat"]).optional(),
-      img: z.string().optional()
+      img: z.string().optional(),
+      playerUsable: z.boolean().optional().describe("Grant OBSERVER ownership to all players so anyone can click it on their hotbar (default false)"),
+      overwrite: z.boolean().optional().describe("Update existing macro with the same name instead of duplicating (default false)")
     },
     async (params) => jsonResult(await bridge.request("macros.create", params))
   );

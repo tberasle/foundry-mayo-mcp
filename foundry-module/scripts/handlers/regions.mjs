@@ -1,4 +1,4 @@
-import { getSceneImageRect, resolveScene, resolveSceneCoordinates } from "../utils.mjs";
+import { getSceneImageRect, mcpGeneratedFlags, MODULE_ID, resolveScene, resolveSceneCoordinates } from "../utils.mjs";
 
 /**
  * Converts a user-friendly shape descriptor (normalized, grid, or pixel) into a Foundry v14 Region ShapeData object.
@@ -100,6 +100,21 @@ function buildTeleportBehavior({ name, destinationUuids, choice = false, disable
   };
 }
 
+/**
+ * Builds a Foundry v14 ExecuteScript RegionBehavior invoking the built-in Smart Ship <-> Crew Transit Engine.
+ */
+function buildSmartTransitBehavior({ name }) {
+  return {
+    type: "executeScript",
+    name: name || "Smart Ship/Crew Transit",
+    disabled: false,
+    system: {
+      events: ["tokenEnter"],
+      source: `await game.modules.get("${MODULE_ID}")?.api?.transit?.handleRegionEnter({ scene, region, behavior, event });`
+    }
+  };
+}
+
 function summarizeRegion(region) {
   return {
     id: region.id,
@@ -191,6 +206,7 @@ export const regionHandlers = {
     toZone,
     bidirectional = true,
     choice = false,
+    transitMode = "standard",
     color = "#38bdf8",
     visibility = 0
   } = {}) => {
@@ -206,6 +222,14 @@ export const regionHandlers = {
     const fromLevels = fromScene.levels?.size && fromScene.initialLevel ? [fromScene.initialLevel] : undefined;
     const toLevels = toScene.levels?.size && toScene.initialLevel ? [toScene.initialLevel] : undefined;
 
+    const isSmart = transitMode && transitMode !== "standard";
+    const reverseMode =
+      transitMode === "ship-to-crew"
+        ? "crew-to-ship"
+        : transitMode === "crew-to-ship"
+          ? "ship-to-crew"
+          : transitMode;
+
     // 1. Create the destination Region first so we have its exact UUID
     const [toRegion] = await toScene.createEmbeddedDocuments("Region", [
       {
@@ -213,12 +237,24 @@ export const regionHandlers = {
         color,
         visibility,
         ...(toLevels ? { levels: toLevels } : {}),
-        shapes: [buildRegionShape(toScene, toZone)]
+        shapes: [buildRegionShape(toScene, toZone)],
+        flags: mcpGeneratedFlags({ source: "region-link" })
       }
     ]);
 
-    // 2. Create the source Region wired to teleport into toRegion
+    // 2. Create the source Region wired to teleport or Smart-Transit into toRegion
     const toTargetUuid = fromScene.id === toScene.id ? `Region.${toRegion.id}` : toRegion.uuid;
+    const fromFlags = mcpGeneratedFlags({ source: "region-link" });
+    if (isSmart) {
+      fromFlags[MODULE_ID].transit = {
+        mode: transitMode,
+        toSceneId: toScene.id,
+        toRegionId: toRegion.id,
+        choice: Boolean(choice),
+        label: toScene.name
+      };
+    }
+
     const [fromRegion] = await fromScene.createEmbeddedDocuments("Region", [
       {
         name: fromRegionName,
@@ -226,12 +262,15 @@ export const regionHandlers = {
         visibility,
         ...(fromLevels ? { levels: fromLevels } : {}),
         shapes: [buildRegionShape(fromScene, fromZone)],
+        flags: fromFlags,
         behaviors: [
-          buildTeleportBehavior({
-            name: `Teleport to ${toScene.name}`,
-            destinationUuids: [toTargetUuid],
-            choice
-          })
+          isSmart
+            ? buildSmartTransitBehavior({ name: `${transitMode}: ${toScene.name}` })
+            : buildTeleportBehavior({
+                name: `Teleport to ${toScene.name}`,
+                destinationUuids: [toTargetUuid],
+                choice
+              })
         ]
       }
     ]);
@@ -239,17 +278,32 @@ export const regionHandlers = {
     // 3. If bidirectional, wire toRegion back to fromRegion as well
     if (bidirectional) {
       const fromTargetUuid = fromScene.id === toScene.id ? `Region.${fromRegion.id}` : fromRegion.uuid;
+      if (isSmart) {
+        await toRegion.update({
+          [`flags.${MODULE_ID}.transit`]: {
+            mode: reverseMode,
+            toSceneId: fromScene.id,
+            toRegionId: fromRegion.id,
+            choice: Boolean(choice),
+            label: fromScene.name
+          }
+        });
+      }
       await toRegion.createEmbeddedDocuments("RegionBehavior", [
-        buildTeleportBehavior({
-          name: `Teleport to ${fromScene.name}`,
-          destinationUuids: [fromTargetUuid],
-          choice
-        })
+        isSmart
+          ? buildSmartTransitBehavior({ name: `${reverseMode}: ${fromScene.name}` })
+          : buildTeleportBehavior({
+              name: `Teleport to ${fromScene.name}`,
+              destinationUuids: [fromTargetUuid],
+              choice
+            })
       ]);
     }
 
     return {
       linked: true,
+      transitMode,
+      reverseMode: bidirectional ? reverseMode : null,
       bidirectional: Boolean(bidirectional),
       choice: Boolean(choice),
       from: {

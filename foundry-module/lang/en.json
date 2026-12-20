@@ -12,7 +12,13 @@
       "UploadRootName": "Default Upload Folder",
       "UploadRootHint": "Safe subdirectory under Foundry Data/ where uploaded maps and assets are stored by default (e.g., assets/foundry-mayo-mcp).",
       "NotificationsName": "Show Connection Notifications",
-      "NotificationsHint": "Show Foundry UI toast notifications when the MCP bridge connects or disconnects."
+      "NotificationsHint": "Show Foundry UI toast notifications when the MCP bridge connects or disconnects.",
+      "PartyShipActorName": "Party Ship Actor (ID or Name)",
+      "PartyShipActorHint": "Shared player-controlled ship Actor used on Space/Orbital scenes (e.g., 'Freelancer'). Change anytime when upgrading ships.",
+      "PartyShipSceneName": "Party Ship Interior Template Scene",
+      "PartyShipSceneHint": "Source Scene (e.g., 'Party Ship') whose ship interior tiles, walls, and lights are cloned into Level 2 ('Ship Deck') of Space/Orbital maps.",
+      "PartyActorFolderName": "Active Party PCs Folder",
+      "PartyActorFolderHint": "Actors sidebar folder holding the active Player Characters disembarked onto planet surfaces and placed on the Ship Deck (default: 'PCs')."
     }
   }
 }

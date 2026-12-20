@@ -2,6 +2,7 @@ import { MODULE_ID } from "./utils.mjs";
 import { MayoBridgeClient } from "./bridge-client.mjs";
 import { registerCustomHandler, listRegisteredActions } from "./handlers/index.mjs";
 import { registerSystemAdapter, getSystemAdapter } from "./adapters/index.mjs";
+import { transitApi } from "./transit-engine.mjs";
 
 const bridge = new MayoBridgeClient();
 
@@ -63,6 +64,40 @@ Hooks.once("init", () => {
     type: Boolean,
     default: true
   });
+
+  game.settings.register(MODULE_ID, "partyShipActorId", {
+    name: "FOUNDRY_MAYO_MCP.Settings.PartyShipActorName",
+    hint: "FOUNDRY_MAYO_MCP.Settings.PartyShipActorHint",
+    scope: "world",
+    config: true,
+    type: String,
+    default: ""
+  });
+
+  game.settings.register(MODULE_ID, "partyShipSceneId", {
+    name: "FOUNDRY_MAYO_MCP.Settings.PartyShipSceneName",
+    hint: "FOUNDRY_MAYO_MCP.Settings.PartyShipSceneHint",
+    scope: "world",
+    config: true,
+    type: String,
+    default: ""
+  });
+
+  game.settings.register(MODULE_ID, "partyActorFolder", {
+    name: "FOUNDRY_MAYO_MCP.Settings.PartyActorFolderName",
+    hint: "FOUNDRY_MAYO_MCP.Settings.PartyActorFolderHint",
+    scope: "world",
+    config: true,
+    type: String,
+    default: "PCs"
+  });
+
+  game.settings.register(MODULE_ID, "partyShipState", {
+    scope: "world",
+    config: false,
+    type: Object,
+    default: {}
+  });
 });
 
 Hooks.once("ready", () => {
@@ -76,9 +111,12 @@ Hooks.once("ready", () => {
       registerHandler: registerCustomHandler,
       listActions: listRegisteredActions,
       registerSystemAdapter,
-      getSystemAdapter
+      getSystemAdapter,
+      transit: transitApi
     };
   }
+
+  transitApi.registerSocketListener();
 
   if (game.user?.isGM) {
     bridge.start();

@@ -83,6 +83,12 @@ export function registerRegionTools(server: McpServer, bridge: FoundryBridge) {
         .boolean()
         .optional()
         .describe("Show a confirmation prompt to players before teleporting (default false = automatic traversal)"),
+      transitMode: z
+        .enum(["standard", "ship-to-ship", "ship-to-crew", "crew-to-ship"])
+        .optional()
+        .describe(
+          "Transit behavior: 'standard' (normal Foundry teleportToken), 'ship-to-ship' (System <-> Orbit shared Ship Token jump), 'ship-to-crew' (Orbit Ship Token -> disembarks Party PCs on Surface; auto-wires return as 'crew-to-ship'), or 'crew-to-ship' (Surface PC Token -> launches Party Ship Token into Orbit)"
+        ),
       color: z.string().optional().describe("Hex color for both regions (default '#38bdf8')"),
       visibility: z
         .number()

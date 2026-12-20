@@ -29,16 +29,29 @@ export const customHandlers = {
     };
   },
 
-  "macros.create": async ({ name, command, type = "script", img } = {}) => {
+  "macros.create": async ({ name, command, type = "script", img, playerUsable = false, overwrite = false } = {}) => {
     if (!name || !command) throw new Error("name and command are required");
+    const existing = overwrite
+      ? game.macros.find((m) => m.name.toLowerCase() === String(name).toLowerCase())
+      : null;
+    if (existing) {
+      await existing.update({
+        command,
+        type,
+        ...(img ? { img } : {}),
+        ...(playerUsable ? { "ownership.default": 2 } : {})
+      });
+      return { id: existing.id, name: existing.name, type: existing.type, action: "updated" };
+    }
     const created = await Macro.create({
       name,
       type,
       command,
+      ...(playerUsable ? { ownership: { default: 2 } } : {}),
       flags: mcpGeneratedFlags({ source: "macro" }),
       ...(img ? { img } : {})
     });
-    return { id: created.id, name: created.name, type: created.type };
+    return { id: created.id, name: created.name, type: created.type, action: "created" };
   },
 
   /**
