@@ -2,7 +2,7 @@
   "id": "foundry-mayo-mcp",
   "title": "Foundry Mayo MCP Bridge",
   "description": "Self-hosted WebSocket bridge connecting Foundry VTT v14 to the local foundry-mayo-mcp server for Antigravity and Gemini.",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "socket": true,
   "compatibility": {
     "minimum": "14",

@@ -437,59 +437,105 @@ export const transitApi = {
   },
 
   /**
-   * Instant client-side 1-click toggle between Level 1 ('Space') and Level 2 ('Ship Deck')
-   * inside any Multi-Level space/orbital scene — zero scene switches, zero audio restarts!
+   * 1-click per-user toggle between the single persistent 'Party Ship' interior scene
+   * and the active Space/Orbit scene (where the shared Party Ship Token is parked).
+   * Falls back to Multi-Level switching if the current scene explicitly has a 'Ship Deck' level.
    */
-  async toggleSpaceShipDeck() {
-    const scene = canvas?.scene ?? game.scenes.viewed;
-    if (!scene) {
+  async togglePartyShip() {
+    const currentScene = canvas?.scene ?? game.scenes.viewed;
+    if (!currentScene) {
       ui.notifications.warn("No active scene viewed.");
       return;
     }
 
-    const spaceLevel = getSceneSpaceLevel(scene);
-    const shipLevel = getSceneShipDeckLevel(scene);
-    if (!spaceLevel || !shipLevel) {
+    const partyShipScene = resolvePartyShipTemplateScene();
+
+    // If the current scene explicitly has a multi-level Ship Deck AND isn't the dedicated Party Ship scene, support level toggle too
+    const spaceLevel = getSceneSpaceLevel(currentScene);
+    const shipLevel = getSceneShipDeckLevel(currentScene);
+    if (spaceLevel && shipLevel && currentScene.id !== partyShipScene?.id) {
+      const currentLevelId = canvas?.level?.id ?? game.user?.viewedLevel ?? spaceLevel.id;
+      const goingToDeck = currentLevelId !== shipLevel.id;
+      const targetLevel = goingToDeck ? shipLevel : spaceLevel;
+      if (typeof currentScene.view === "function") {
+        await currentScene.view({ level: targetLevel.id });
+      }
       ui.notifications.info(
-        `"${scene.name}" is a surface/interior scene (no multi-level Ship Deck attached). Step onto the landing pad to launch back to orbit!`
+        goingToDeck ? `Switched view → ${shipLevel.name} (Interior RP)` : `Switched view → ${spaceLevel.name} (Ship Vision)`
       );
       return;
     }
 
-    const currentLevelId = canvas?.level?.id ?? game.user?.viewedLevel ?? spaceLevel.id;
-    const goingToDeck = currentLevelId !== shipLevel.id;
-    const targetLevel = goingToDeck ? shipLevel : spaceLevel;
-
-    // Switch viewed level instantaneously in place (no scene reload!)
-    if (typeof scene.view === "function") {
-      await scene.view({ level: targetLevel.id });
+    if (!partyShipScene) {
+      ui.notifications.warn(
+        "No Party Ship scene configured! Set 'Party Ship Interior Scene' in Module Settings -> Foundry Mayo MCP Bridge."
+      );
+      return;
     }
 
-    // Release old selection & auto-select appropriate token (user's PC on Ship Deck, or shared Ship Token in Space)
-    canvas.tokens?.releaseAll();
-    const targetTokenDoc = goingToDeck
-      ? scene.tokens.find(
-          (t) =>
-            isTokenOnLevel(t, shipLevel) &&
-            (t.actorId === game.user.character?.id || (t.isOwner && isPartyPCToken(t)))
-        ) ?? scene.tokens.find((t) => isTokenOnLevel(t, shipLevel) && isPartyPCToken(t))
-      : scene.tokens.find((t) => isTokenOnLevel(t, spaceLevel) && isPartyShipToken(t));
-
-    if (targetTokenDoc?.object) {
-      try {
-        targetTokenDoc.object.control({ releaseOthers: true, switchView: true });
-      } catch {
+    const selectAndPan = (sceneDoc, preferShip) => {
+      const targetTokenDoc = preferShip
+        ? sceneDoc.tokens.find((t) => isPartyShipToken(t))
+        : sceneDoc.tokens.find((t) => t.actorId === game.user.character?.id) ??
+          sceneDoc.tokens.find((t) => t.isOwner && isPartyPCToken(t)) ??
+          sceneDoc.tokens.find((t) => isPartyPCToken(t));
+      if (targetTokenDoc?.object) {
+        canvas.tokens?.releaseAll();
         targetTokenDoc.object.control({ releaseOthers: true });
+        const center = targetTokenDoc.object.center;
+        if (center) canvas.animatePan({ x: center.x, y: center.y, duration: 250 });
       }
-      const center = targetTokenDoc.object.center;
-      if (center) {
-        canvas.animatePan({ x: center.x, y: center.y, duration: 250 });
+    };
+
+    // Case 1: Currently on Party Ship -> return to active Space/Orbit scene (or last visited scene)
+    if (currentScene.id === partyShipScene.id) {
+      const state = game.settings.get(MODULE_ID, "partyShipState") ?? {};
+      const lastClientSceneId = globalThis.__foundryMayoLastNonShipSceneId;
+      const activeScene = game.scenes.active;
+      const shipActor = resolvePartyShipActor();
+
+      // Prefer: active scene (always viewable by players!), then client's last scene, then saved space scene, then wherever the ship token currently is
+      const candidates = [
+        activeScene && activeScene.id !== partyShipScene.id ? activeScene : null,
+        lastClientSceneId && lastClientSceneId !== partyShipScene.id ? game.scenes.get(lastClientSceneId) : null,
+        state.currentSpaceSceneId && state.currentSpaceSceneId !== partyShipScene.id
+          ? game.scenes.get(state.currentSpaceSceneId)
+          : null,
+        shipActor
+          ? game.scenes.find((s) => s.id !== partyShipScene.id && s.tokens.some((t) => t.actorId === shipActor.id))
+          : null
+      ].filter(Boolean);
+
+      const targetScene = candidates.find((s) => game.user.isGM || s.active || s.navigation || s.testUserPermission?.(game.user, "OBSERVER")) ?? candidates[0];
+      if (!targetScene) {
+        ui.notifications.info("No active Space or Planet scene found to return to.");
+        return;
       }
+
+      Hooks.once("canvasReady", (c) => {
+        if (c?.scene?.id === targetScene.id) {
+          const hasShip = targetScene.tokens.some((t) => isPartyShipToken(t));
+          selectAndPan(targetScene, hasShip);
+        }
+      });
+      await targetScene.view();
+      ui.notifications.info(`Returned view → ${targetScene.name}`);
+      return;
     }
 
-    ui.notifications.info(
-      goingToDeck ? `Switched view → ${shipLevel.name} (Interior RP)` : `Switched view → ${spaceLevel.name} (Ship Vision)`
-    );
+    // Case 2: Currently on Space/Orbit/Surface -> view the persistent Party Ship scene locally!
+    globalThis.__foundryMayoLastNonShipSceneId = currentScene.id;
+    Hooks.once("canvasReady", (c) => {
+      if (c?.scene?.id === partyShipScene.id) {
+        selectAndPan(partyShipScene, false);
+      }
+    });
+    await partyShipScene.view();
+    ui.notifications.info(`Viewing ${partyShipScene.name} (Interior RP)`);
+  },
+
+  async toggleSpaceShipDeck() {
+    return await transitApi.togglePartyShip();
   },
 
   registerSocketListener() {

@@ -80,6 +80,7 @@ export const levelHandlers = {
     partyShipSceneId,
     partyActorFolder,
     grantSharedPlayerOwnership = true,
+    preparePartyShipScene = true,
     shipImg,
     shipTokenImg
   } = {}) => {
@@ -109,13 +110,58 @@ export const levelHandlers = {
 
     const templateScene = resolvePartyShipTemplateScene();
     const pcs = resolvePartyPCActors();
+    const placedOnPartyShip = [];
+
+    // Ensure the dedicated Party Ship scene is viewable by all players & holds all active Party PCs
+    if (templateScene && preparePartyShipScene) {
+      await templateScene.update({
+        navigation: true,
+        "ownership.default": CONST.DOCUMENT_OWNERSHIP_LEVELS?.OBSERVER ?? 2
+      });
+      const bounds = computeSourceShipBounds(templateScene);
+      const firstToken = templateScene.tokens.contents[0];
+      const cx = firstToken ? firstToken.x : Math.round(bounds.centerX);
+      const cy = firstToken ? firstToken.y : Math.round(bounds.centerY);
+      const gridSize = templateScene.grid?.size ?? 100;
+      const offsets = [
+        [0, 0],
+        [-gridSize, gridSize],
+        [gridSize, gridSize],
+        [-gridSize, -gridSize],
+        [gridSize, -gridSize],
+        [0, gridSize * 2]
+      ];
+      const toCreate = [];
+      for (let i = 0; i < pcs.length; i++) {
+        const pc = pcs[i];
+        const existing = templateScene.tokens.find((t) => t.actorId === pc.id);
+        if (existing) {
+          placedOnPartyShip.push({ id: existing.id, name: existing.name, action: "kept" });
+          continue;
+        }
+        const [ox, oy] = offsets[i % offsets.length];
+        const proto = await pc.getTokenDocument({
+          x: cx + ox,
+          y: cy + oy,
+          actorLink: true,
+          disposition: 1,
+          hidden: false
+        });
+        toCreate.push(proto.toObject());
+      }
+      if (toCreate.length > 0) {
+        const created = await templateScene.createEmbeddedDocuments("Token", toCreate);
+        placedOnPartyShip.push(...created.map((c) => ({ id: c.id, name: c.name, action: "created" })));
+      }
+    }
 
     return {
       configured: true,
       partyShipActor: shipActor ? { id: shipActor.id, name: shipActor.name, ownershipDefault: shipActor.ownership?.default } : null,
-      partyShipTemplateScene: templateScene ? { id: templateScene.id, name: templateScene.name } : null,
+      partyShipTemplateScene: templateScene ? { id: templateScene.id, name: templateScene.name, ownershipDefault: templateScene.ownership?.default } : null,
       partyActorFolder: game.settings.get(MODULE_ID, "partyActorFolder"),
-      partyPCs: pcs.map((p) => ({ id: p.id, name: p.name }))
+      partyPCs: pcs.map((p) => ({ id: p.id, name: p.name })),
+      placedOnPartyShip
     };
   },
 
@@ -127,6 +173,7 @@ export const levelHandlers = {
   "levels.setup_ship_deck": async ({
     sceneId,
     sourceShipSceneId,
+    removeShipDeck = false,
     placePartyPCs = true,
     placePartyShipToken = true,
     shipX = 0.2,
@@ -138,6 +185,48 @@ export const levelHandlers = {
     source = "ship-deck"
   } = {}) => {
     const targetScene = resolveScene(sceneId);
+    if (removeShipDeck) {
+      const shipLevel = getSceneShipDeckLevel(targetScene);
+      const removed = { tiles: 0, walls: 0, lights: 0, sounds: 0, drawings: 0, tokens: 0, levels: 0 };
+      const delClones = async (typeName, col) => {
+        const ids = col.contents
+          .filter((d) => d.flags?.[MODULE_ID]?.shipDeckClone === true || (shipLevel && Array.from(d.levels ?? []).includes(shipLevel.id)))
+          .map((d) => d.id);
+        if (ids.length > 0) {
+          await targetScene.deleteEmbeddedDocuments(typeName, ids);
+        }
+        return ids.length;
+      };
+      removed.tiles = await delClones("Tile", targetScene.tiles);
+      removed.walls = await delClones("Wall", targetScene.walls);
+      removed.lights = await delClones("AmbientLight", targetScene.lights);
+      removed.sounds = await delClones("AmbientSound", targetScene.sounds);
+      removed.drawings = await delClones("Drawing", targetScene.drawings);
+
+      const pcActorIds = new Set(resolvePartyPCActors().map((a) => a.id));
+      const deckTokenIds = targetScene.tokens.contents
+        .filter((t) => {
+          const onDeckLevel = shipLevel && (t.level === shipLevel.id || Number(t.elevation ?? 0) >= 50);
+          return onDeckLevel || (pcActorIds.has(t.actorId) && Number(t.elevation ?? 0) >= 50);
+        })
+        .map((t) => t.id);
+      if (deckTokenIds.length > 0) {
+        await targetScene.deleteEmbeddedDocuments("Token", deckTokenIds);
+        removed.tokens = deckTokenIds.length;
+      }
+
+      if (shipLevel) {
+        await targetScene.deleteEmbeddedDocuments("Level", [shipLevel.id]);
+        removed.levels = 1;
+      }
+      return {
+        sceneId: targetScene.id,
+        sceneName: targetScene.name,
+        removedShipDeck: true,
+        removed
+      };
+    }
+
     const sourceScene = sourceShipSceneId ? resolveScene(sourceShipSceneId) : resolvePartyShipTemplateScene();
     if (!sourceScene) {
       throw new Error(

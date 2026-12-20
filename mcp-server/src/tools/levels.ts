@@ -24,6 +24,10 @@ export function registerLevelTools(server: McpServer, bridge: FoundryBridge) {
         .boolean()
         .optional()
         .describe("Set Party Ship Actor default ownership to OWNER so all players share ship control & vision (default true)"),
+      preparePartyShipScene: z
+        .boolean()
+        .optional()
+        .describe("Ensure the dedicated Party Ship scene has player OBSERVER view permission and holds all active Party PC tokens (default true)"),
       shipImg: z.string().optional().describe("Optional Foundry Data/ portrait image path for the Party Ship Actor"),
       shipTokenImg: z.string().optional().describe("Optional Foundry Data/ top-down token image path for the Party Ship Actor")
     },
@@ -39,6 +43,10 @@ export function registerLevelTools(server: McpServer, bridge: FoundryBridge) {
         .string()
         .optional()
         .describe("Optional override source Ship Interior Scene ID or name (defaults to configured Party Ship template scene)"),
+      removeShipDeck: z
+        .boolean()
+        .optional()
+        .describe("If true, cleanly removes any cloned Level 2 'Ship Deck' (level, tiles, walls, lights, sounds, PC tokens) from this scene to keep it a pure single-level space scene"),
       placePartyPCs: z.boolean().optional().describe("Spawn/update Party PC tokens on Level 2 'Ship Deck' (default true)"),
       placePartyShipToken: z.boolean().optional().describe("Place shared Party Ship Token on Level 1 'Space' (default true)"),
       shipX: z.number().optional().describe("Party Ship Token X position on Space Level (default 0.2 normalized)"),
