@@ -10,6 +10,8 @@ import { registerJournalTools } from "./journals.js";
 import { registerActorTools } from "./actors.js";
 import { registerTokenTools } from "./tokens.js";
 import { registerCompendiumTools } from "./compendiums.js";
+import { registerPlaylistTools } from "./playlists.js";
+import { registerRollTableTools } from "./rolltables.js";
 import { registerCustomTools } from "./custom.js";
 
 export function registerAllTools(server: McpServer, bridge: FoundryBridge, defaultUploadDir: string) {
@@ -23,5 +25,7 @@ export function registerAllTools(server: McpServer, bridge: FoundryBridge, defau
   registerActorTools(server, bridge, defaultUploadDir);
   registerTokenTools(server, bridge);
   registerCompendiumTools(server, bridge);
+  registerPlaylistTools(server, bridge);
+  registerRollTableTools(server, bridge);
   registerCustomTools(server, bridge);
 }

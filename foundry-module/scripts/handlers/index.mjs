@@ -8,6 +8,8 @@ import { journalHandlers } from "./journals.mjs";
 import { actorHandlers } from "./actors.mjs";
 import { tokenHandlers } from "./tokens.mjs";
 import { compendiumHandlers } from "./compendiums.mjs";
+import { playlistHandlers } from "./playlists.mjs";
+import { rolltableHandlers } from "./rolltables.mjs";
 import { customHandlers } from "./custom.mjs";
 
 const HANDLERS = new Map(
@@ -22,6 +24,8 @@ const HANDLERS = new Map(
     ...actorHandlers,
     ...tokenHandlers,
     ...compendiumHandlers,
+    ...playlistHandlers,
+    ...rolltableHandlers,
     ...customHandlers
   })
 );

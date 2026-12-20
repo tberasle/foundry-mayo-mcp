@@ -45,6 +45,11 @@ export function registerSceneTools(server: McpServer, bridge: FoundryBridge, def
       fogExploration: z.boolean().optional().describe("Enable fog of war exploration (default true)"),
       darkness: z.number().min(0).max(1).optional().describe("Darkness level 0.0 (day) to 1.0 (pitch black)"),
       globalLight: z.boolean().optional().describe("Enable global illumination (recommended true for outdoor daytime/twilight surface maps)"),
+      weather: z.string().optional().describe("Optional Foundry weather effect ID (e.g., 'leaves', 'rain', 'rainStorm', 'snow', 'blizzard', 'fog', 'autumnLeaves')"),
+      playlistId: z.string().optional().describe("Optional Playlist ID to auto-play on this scene"),
+      playlistSoundId: z.string().optional().describe("Optional PlaylistSound ID inside playlistId"),
+      batch: z.string().optional().describe("Optional MCP provenance batch tag"),
+      source: z.string().optional().describe("Optional MCP provenance source tag"),
       templateScene: z.string().optional().describe("Optional existing scene ID or name to copy base settings from")
     },
     async ({ localFilePath, uploadDir, filename, ...sceneOpts }) => {
@@ -140,6 +145,11 @@ export function registerSceneTools(server: McpServer, bridge: FoundryBridge, def
       fogExploration: z.boolean().optional(),
       darkness: z.number().min(0).max(1).optional(),
       globalLight: z.boolean().optional(),
+      weather: z.string().optional(),
+      playlistId: z.string().optional(),
+      playlistSoundId: z.string().optional(),
+      batch: z.string().optional(),
+      source: z.string().optional(),
       folderPath: z.string().optional(),
       templateScene: z.string().optional()
     },

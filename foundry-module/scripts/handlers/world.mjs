@@ -41,6 +41,7 @@ export const worldHandlers = {
         folders: game.folders.size,
         macros: game.macros.size,
         rollTables: game.tables.size,
+        playlists: game.playlists.size,
         compendiums: game.packs.size,
         chatMessages: game.messages.size
       },
@@ -260,15 +261,18 @@ export const worldHandlers = {
     };
   },
 
-  "world.list_generated": async ({ types, batch, packId } = {}) => {
+  "world.list_generated": async ({ types, batch, packId, includeCompendiums } = {}) => {
     const allowedTypes =
       Array.isArray(types) && types.length > 0
         ? types
-        : ["Scene", "Actor", "JournalEntry", "Macro", "Folder"];
+        : ["Scene", "Actor", "Item", "JournalEntry", "RollTable", "Playlist", "Macro", "Folder"];
     const collections = {
       Scene: () => game.scenes.contents,
       Actor: () => game.actors.contents,
+      Item: () => game.items.contents,
       JournalEntry: () => game.journal.contents,
+      RollTable: () => game.tables.contents,
+      Playlist: () => game.playlists.contents,
       Macro: () => game.macros.contents,
       Folder: () => game.folders.contents
     };
@@ -281,12 +285,8 @@ export const worldHandlers = {
     };
 
     const results = [];
-
-    if (packId) {
-      const pack =
-        game.packs.get(packId) ??
-        game.packs.find((p) => p.metadata.label.toLowerCase() === String(packId).toLowerCase());
-      if (!pack) throw new Error(`Compendium pack not found: "${packId}"`);
+    const scanPack = async (pack) => {
+      if (types && types.length > 0 && !allowedTypes.includes(pack.documentName)) return;
       const docs = await pack.getDocuments();
       for (const doc of docs) {
         if (matchesBatch(doc)) {
@@ -305,6 +305,14 @@ export const worldHandlers = {
           });
         }
       }
+    };
+
+    if (packId) {
+      const pack =
+        game.packs.get(packId) ??
+        game.packs.find((p) => p.metadata.label.toLowerCase() === String(packId).toLowerCase());
+      if (!pack) throw new Error(`Compendium pack not found: "${packId}"`);
+      await scanPack(pack);
       return { packId: pack.collection, count: results.length, documents: results };
     }
 
@@ -329,11 +337,23 @@ export const worldHandlers = {
       }
     }
 
-    return { scope: "world", count: results.length, documents: results };
+    const shouldScanCompendiums = includeCompendiums ?? Boolean(batch);
+    if (shouldScanCompendiums) {
+      const worldPacks = game.packs.filter((p) => p.metadata.packageType === "world" && !p.locked);
+      for (const pack of worldPacks) {
+        await scanPack(pack);
+      }
+    }
+
+    return {
+      scope: shouldScanCompendiums ? "world+compendiums" : "world",
+      count: results.length,
+      documents: results
+    };
   },
 
-  "world.cleanup_generated": async ({ types, batch, packId, dryRun = true, confirm } = {}) => {
-    const listed = await worldHandlers["world.list_generated"]({ types, batch, packId });
+  "world.cleanup_generated": async ({ types, batch, packId, includeCompendiums, dryRun = true, confirm } = {}) => {
+    const listed = await worldHandlers["world.list_generated"]({ types, batch, packId, includeCompendiums });
     if (dryRun) {
       return {
         dryRun: true,
@@ -348,32 +368,32 @@ export const worldHandlers = {
     }
 
     const deleted = [];
-    if (packId) {
-      const pack =
-        game.packs.get(packId) ??
-        game.packs.find((p) => p.metadata.label.toLowerCase() === String(packId).toLowerCase());
-      if (!pack) throw new Error(`Compendium pack not found: "${packId}"`);
-      if (pack.locked) throw new Error(`Compendium "${pack.collection}" is locked.`);
-      for (const item of listed.documents) {
-        const doc = await pack.getDocument(item.id);
-        if (doc?.flags?.[MODULE_ID]?.generated === true) {
-          await doc.delete();
-          deleted.push(item);
-        }
+    const compItems = listed.documents.filter((d) => d.scope === "compendium");
+    const worldItems = listed.documents.filter((d) => d.scope !== "compendium");
+
+    for (const item of compItems) {
+      const pack = game.packs.get(item.packId);
+      if (!pack || pack.locked) continue;
+      const doc = await pack.getDocument(item.id);
+      if (doc?.flags?.[MODULE_ID]?.generated === true) {
+        await doc.delete();
+        deleted.push(item);
       }
-      return { dryRun: false, deletedCount: deleted.length, deleted };
     }
 
-    // Delete non-folder documents first, then folders deepest-first
-    const nonFolders = listed.documents.filter((d) => d.type !== "Folder");
-    const folders = listed.documents
+    // Delete non-folder world documents first, then folders deepest-first
+    const nonFolders = worldItems.filter((d) => d.type !== "Folder");
+    const folders = worldItems
       .filter((d) => d.type === "Folder")
       .sort((a, b) => (b.folder?.split("/").length ?? 0) - (a.folder?.split("/").length ?? 0));
 
     const colMap = {
       Scene: () => game.scenes,
       Actor: () => game.actors,
+      Item: () => game.items,
       JournalEntry: () => game.journal,
+      RollTable: () => game.tables,
+      Playlist: () => game.playlists,
       Macro: () => game.macros,
       Folder: () => game.folders
     };

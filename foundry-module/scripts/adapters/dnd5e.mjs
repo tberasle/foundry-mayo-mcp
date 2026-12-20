@@ -24,6 +24,97 @@ const SKILL_ALIASES = {
   technology: "tec"
 };
 
+const SKILL_DEFAULT_ABILITY = {
+  acr: "dex",
+  ani: "wis",
+  arc: "int",
+  ath: "str",
+  dat: "int",
+  dec: "cha",
+  his: "int",
+  ins: "wis",
+  itm: "cha",
+  inv: "int",
+  med: "wis",
+  nat: "int",
+  prc: "wis",
+  prf: "cha",
+  per: "cha",
+  pil: "dex",
+  rel: "int",
+  slt: "dex",
+  ste: "dex",
+  sur: "wis",
+  tec: "int"
+};
+
+function getDefaultSkillAbility(skillCode) {
+  return CONFIG?.DND5E?.skills?.[skillCode]?.ability ?? SKILL_DEFAULT_ABILITY[skillCode] ?? "dex";
+}
+
+function guessActionIcon(spec, kind, isRanged = false, isSpell = false) {
+  if (spec?.img) return spec.img;
+  const n = String(spec?.name ?? "").toLowerCase();
+
+  if (/\b(bow|shortbow|longbow|recurve|crossbow)\b/.test(n)) {
+    return "icons/weapons/bows/shortbow-recurve-brown.webp";
+  }
+  if (/\b(javelin|dart)\b/.test(n)) {
+    return "icons/weapons/thrown/javelin-simple.webp";
+  }
+  if (/\b(spear|pike|lance|halberd|glaive|trident)\b/.test(n)) {
+    return "icons/weapons/polearms/spear-flared-gold.webp";
+  }
+  if (/\b(knife|dagger|stiletto|shiv|dirk)\b/.test(n)) {
+    return "icons/weapons/daggers/dagger-curved-steel.webp";
+  }
+  if (/\b(staff|quarterstaff|sun-staff|rod|wand)\b/.test(n)) {
+    return "icons/weapons/staves/staff-simple-brown.webp";
+  }
+  if (/\b(wrench|wrenchinator|hammer|maul|mace|club|baton|crowbar)\b/.test(n)) {
+    return "icons/weapons/hammers/hammer-war-steel.webp";
+  }
+  if (/\b(axe|hatchet|cleaver)\b/.test(n)) {
+    return "icons/weapons/axes/axe-battle-steel.webp";
+  }
+  if (/\b(grenade|bomb|explosive|mine|missile|torpedo)\b/.test(n)) {
+    return "icons/weapons/thrown/bomb-fuse-black-pink.webp";
+  }
+  if (/\b(rifle|carbine|sniper|cannon|repeater|shotgun|scatter|railgun)\b/.test(n)) {
+    return "icons/weapons/guns/gun-blunderbuss-steel.webp";
+  }
+  if (/\b(pistol|blaster|plasma|laser|sidearm|welder|ray)\b/.test(n)) {
+    return "icons/weapons/guns/pistol-auto-tech-teal.webp";
+  }
+  if (/\b(sword|blade|cutlass|saber|rapier|scimitar|katana|vibro)\b/.test(n)) {
+    return "icons/weapons/swords/sword-broad-crystal-paired.webp";
+  }
+  if (/\b(bite|claw|talon|horn|slam|tail|tentacle|fist|punch|unarmed|beak|sting)\b/.test(n)) {
+    return "icons/creatures/claws/claw-talons-yellow-red.webp";
+  }
+  if (/\b(heal|balm|salve|mend|cure|restore|med-injector)\b/.test(n) || kind === "heal") {
+    return "icons/magic/life/heart-glowing-red.webp";
+  }
+  if (/\b(shield|buckler|parry|ward|barrier|hardlight|escape)\b/.test(n) || kind === "reaction") {
+    return "icons/skills/melee/shield-block-gray-orange.webp";
+  }
+  if (kind === "save") {
+    return "icons/magic/sonic/explosion-shock-wave-teal.webp";
+  }
+  if (isSpell) {
+    return "icons/magic/light/beam-rays-blue.webp";
+  }
+  if (kind === "legendary") {
+    return "icons/magic/symbols/star-rising-purple.webp";
+  }
+  if (kind === "mwak" || kind === "rwak") {
+    return isRanged
+      ? "icons/weapons/guns/pistol-auto-tech-teal.webp"
+      : "icons/weapons/swords/sword-broad-crystal-paired.webp";
+  }
+  return "icons/svg/aura.svg";
+}
+
 function normalizeSkillKey(raw) {
   const cleaned = String(raw ?? "")
     .toLowerCase()
@@ -123,10 +214,11 @@ export class Dnd5eSystemAdapter extends BaseSystemAdapter {
       out.skills = out.skills ?? {};
       for (const [rawKey, val] of Object.entries(shorthand.skills)) {
         const k = normalizeSkillKey(rawKey);
+        const defaultAbility = getDefaultSkillAbility(k);
         if (typeof val === "number") {
-          out.skills[k] = { value: val };
+          out.skills[k] = { value: val, ability: defaultAbility };
         } else if (val && typeof val === "object") {
-          out.skills[k] = val;
+          out.skills[k] = { ability: defaultAbility, ...val };
         }
       }
     }
@@ -175,13 +267,17 @@ export class Dnd5eSystemAdapter extends BaseSystemAdapter {
           out.attributes.spellcasting = String(shorthand.spellcasting.ability).toLowerCase().slice(0, 3);
         }
         if (shorthand.spellcasting.level !== undefined) {
+          const casterLevel = Number(shorthand.spellcasting.level);
           out.details = out.details ?? {};
-          out.details.spellLevel = Number(shorthand.spellcasting.level);
+          out.details.spellLevel = casterLevel;
+          out.attributes.spell = { ...(out.attributes.spell ?? {}), level: casterLevel };
         }
         if (shorthand.spellcasting.slots && typeof shorthand.spellcasting.slots === "object") {
           out.spells = out.spells ?? {};
           for (const [lvl, count] of Object.entries(shorthand.spellcasting.slots)) {
-            const key = String(lvl).startsWith("spell") ? String(lvl) : `spell${lvl}`;
+            const cleanLvl = String(lvl).replace(/[^a-z0-9]/gi, "").toLowerCase();
+            if (!cleanLvl) continue;
+            const key = cleanLvl.startsWith("spell") || cleanLvl === "pact" ? cleanLvl : `spell${cleanLvl}`;
             const n = Number(count);
             out.spells[key] = { value: n, max: n, override: n };
           }
@@ -329,11 +425,7 @@ export class Dnd5eSystemAdapter extends BaseSystemAdapter {
           items.push({
             name: spec.name,
             type: "weapon",
-            img:
-              spec.img ||
-              (isRanged
-                ? "icons/weapons/guns/pistol-auto-tech-teal.webp"
-                : "icons/weapons/swords/sword-broad-crystal-paired.webp"),
+            img: guessActionIcon(spec, kind, isRanged, isSpell),
             system: {
               description: { value: descHtml },
               equipped: true,
@@ -370,7 +462,7 @@ export class Dnd5eSystemAdapter extends BaseSystemAdapter {
           items.push({
             name: spec.name,
             type: "feat",
-            img: spec.img || "icons/magic/light/beam-rays-blue.webp",
+            img: guessActionIcon(spec, kind, isRanged, isSpell),
             system: {
               description: { value: descHtml },
               type: { value: "monster" },
@@ -410,7 +502,7 @@ export class Dnd5eSystemAdapter extends BaseSystemAdapter {
         items.push({
           name: spec.name,
           type: "feat",
-          img: spec.img || "icons/magic/sonic/explosion-shock-wave-teal.webp",
+          img: guessActionIcon(spec, kind, false, false),
           system: {
             description: { value: descHtml },
             type: { value: "monster" },
@@ -451,7 +543,7 @@ export class Dnd5eSystemAdapter extends BaseSystemAdapter {
         items.push({
           name: spec.name,
           type: "feat",
-          img: spec.img || "icons/magic/life/heart-glowing-red.webp",
+          img: guessActionIcon(spec, "heal", false, false),
           system: {
             description: { value: descHtml },
             type: { value: "monster" },
@@ -478,13 +570,7 @@ export class Dnd5eSystemAdapter extends BaseSystemAdapter {
       const featData = {
         name: spec.name,
         type: "feat",
-        img:
-          spec.img ||
-          (kind === "reaction"
-            ? "icons/skills/melee/shield-block-gray-orange.webp"
-            : kind === "legendary"
-              ? "icons/magic/symbols/star-rising-purple.webp"
-              : "icons/svg/aura.svg"),
+        img: guessActionIcon(spec, kind, false, false),
         system: {
           description: { value: descHtml },
           type: { value: "monster" },

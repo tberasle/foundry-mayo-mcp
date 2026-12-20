@@ -86,25 +86,33 @@ export function registerWorldTools(server: McpServer, bridge: FoundryBridge) {
 
   server.tool(
     "foundry_list_generated",
-    "Audit and list all Foundry documents tagged as MCP-generated (flags['foundry-mayo-mcp'].generated = true) across the World or a specific Compendium pack, leaving human-created content untouched.",
+    "Audit and list all Foundry documents tagged as MCP-generated (flags['foundry-mayo-mcp'].generated = true) across the World and unlocked World Compendiums (Actors, Items/Loot, RollTables, Playlists, Scenes, Journals, Macros, Folders), leaving human-created content untouched.",
     {
       types: z
-        .array(z.enum(["Scene", "Actor", "JournalEntry", "Macro", "Folder"]))
+        .array(z.enum(["Scene", "Actor", "Item", "JournalEntry", "RollTable", "Playlist", "Macro", "Folder"]))
         .optional()
         .describe("Optional document types to scan (defaults to all)"),
-      batch: z.string().optional().describe("Optional batch tag filter (e.g., 'darkmatter-5e-v1')"),
-      packId: z.string().optional().describe("Optional world Compendium pack ID or label to inspect instead of World documents")
+      batch: z.string().optional().describe("Optional batch tag filter (e.g., 'system-sirocco-reach' or 'darkmatter-5e-v1')"),
+      packId: z.string().optional().describe("Optional single world Compendium pack ID or label to inspect"),
+      includeCompendiums: z
+        .boolean()
+        .optional()
+        .describe("Also scan all unlocked world Compendiums (including DarkMatter Generated & DarkMatter Generated Loot); defaults to true when batch is specified")
     },
     async (params) => jsonResult(await bridge.request("world.list_generated", params))
   );
 
   server.tool(
     "foundry_cleanup_generated",
-    "Safely preview (dryRun: true default) or delete ONLY MCP-generated documents tagged with flags['foundry-mayo-mcp'].generated = true. Never touches human-entered content.",
+    "Safely preview (dryRun: true default) or delete ONLY MCP-generated documents tagged with flags['foundry-mayo-mcp'].generated = true across World documents and unlocked World Compendiums (including generated Loot items, Actors, RollTables, Playlists, Scenes, Journals, Folders). Never touches human-entered content.",
     {
-      types: z.array(z.enum(["Scene", "Actor", "JournalEntry", "Macro", "Folder"])).optional(),
-      batch: z.string().optional().describe("Optional batch tag filter so you can revert a single generation batch"),
-      packId: z.string().optional().describe("Optional world Compendium pack ID or label"),
+      types: z.array(z.enum(["Scene", "Actor", "Item", "JournalEntry", "RollTable", "Playlist", "Macro", "Folder"])).optional(),
+      batch: z.string().optional().describe("Optional batch tag filter so you can revert a single generation batch end-to-end"),
+      packId: z.string().optional().describe("Optional single world Compendium pack ID or label"),
+      includeCompendiums: z
+        .boolean()
+        .optional()
+        .describe("Also clean up matching MCP-tagged entries in unlocked world Compendiums (defaults to true when batch is specified)"),
       dryRun: z.boolean().optional().describe("Preview matches without deleting (default true)"),
       confirm: z
         .string()

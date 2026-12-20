@@ -44,7 +44,10 @@ export const sceneHandlers = {
       noteCount: s.notes.size,
       wallCount: s.walls.size,
       lightCount: s.lights.size,
-      soundCount: s.sounds?.size ?? 0
+      soundCount: s.sounds?.size ?? 0,
+      weather: s.weather || "",
+      playlist: s.playlist?.id ?? (typeof s.playlist === "string" ? s.playlist : null),
+      playlistSound: s.playlistSound?.id ?? (typeof s.playlistSound === "string" ? s.playlistSound : null)
     }));
   },
 
@@ -71,6 +74,9 @@ export const sceneHandlers = {
       imageRect: rect,
       grid: foundry.utils.deepClone(s.grid ?? {}),
       environment: s.environment ? foundry.utils.deepClone(s.environment) : undefined,
+      weather: s.weather || "",
+      playlist: s.playlist?.id ?? (typeof s.playlist === "string" ? s.playlist : null),
+      playlistSound: s.playlistSound?.id ?? (typeof s.playlistSound === "string" ? s.playlistSound : null),
       tokenVision: s.tokenVision,
       fogMode: getSceneFogState(s),
       folder: s.folder ? getFolderPath(s.folder) : null,
@@ -127,10 +133,15 @@ export const sceneHandlers = {
     fogExploration = true,
     darkness,
     globalLight,
+    weather,
+    playlistId,
+    playlistSoundId,
     folderPath,
     templateScene,
     walls,
     lights,
+    batch,
+    source,
     extraData
   } = {}) => {
     if (!name) throw new Error("name is required");
@@ -191,7 +202,10 @@ export const sceneHandlers = {
               }
             }
           : {}),
-        flags: mcpGeneratedFlags({ source: "scene" }),
+        ...(weather !== undefined ? { weather: String(weather) } : {}),
+        ...(playlistId !== undefined ? { playlist: playlistId || null } : {}),
+        ...(playlistSoundId !== undefined ? { playlistSound: playlistSoundId || null } : {}),
+        flags: mcpGeneratedFlags({ batch, source: source ?? "scene" }),
         ...(extraData && typeof extraData === "object" ? extraData : {})
       },
       { inplace: false }
