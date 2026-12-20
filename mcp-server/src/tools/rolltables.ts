@@ -28,7 +28,7 @@ export function registerRollTableTools(server: McpServer, bridge: FoundryBridge)
             description: z.string().optional().describe("Markdown or HTML entry text"),
             documentUuid: z.string().optional().describe("Optional Foundry/Compendium document UUID for document results"),
             weight: z.number().int().min(1).optional().describe("Relative weight (default 1)"),
-            range: z.tuple([z.number().int(), z.number().int()]).optional().describe("Optional explicit [low, high] range"),
+            range: z.array(z.number().int()).min(2).max(2).optional().describe("Optional explicit [low, high] range"),
             img: z.string().optional()
           })
         )
