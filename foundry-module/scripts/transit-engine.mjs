@@ -163,7 +163,7 @@ function isPartyPCToken(tokenDoc) {
   return Boolean(actor && actor.type === "character" && actor.hasPlayerOwner);
 }
 
-async function ensurePartyShipTokenOnScene(targetScene, { x, y, width = 3, height = 3 } = {}) {
+async function ensurePartyShipTokenOnScene(targetScene, { x, y, width, height } = {}) {
   const shipActor = resolvePartyShipActor();
   if (!shipActor) {
     throw new Error(
@@ -173,8 +173,10 @@ async function ensurePartyShipTokenOnScene(targetScene, { x, y, width = 3, heigh
   const spaceLevel = getSceneSpaceLevel(targetScene);
   const levelFields = buildTokenLevelFields(spaceLevel);
   const gridSize = targetScene.grid?.size ?? 100;
-  const pxW = width * gridSize;
-  const pxH = height * gridSize;
+  const tokW = Number(width ?? shipActor.prototypeToken?.width ?? 1);
+  const tokH = Number(height ?? shipActor.prototypeToken?.height ?? 1);
+  const pxW = tokW * gridSize;
+  const pxH = tokH * gridSize;
   const topLeftX = Math.round(x - pxW / 2);
   const topLeftY = Math.round(y - pxH / 2);
 
@@ -182,15 +184,15 @@ async function ensurePartyShipTokenOnScene(targetScene, { x, y, width = 3, heigh
     (t) => t.actorId === shipActor.id && isTokenOnLevel(t, spaceLevel)
   );
   if (existing) {
-    await existing.update({ x: topLeftX, y: topLeftY, hidden: false, ...levelFields });
+    await existing.update({ x: topLeftX, y: topLeftY, width: tokW, height: tokH, hidden: false, ...levelFields });
     return existing;
   }
 
   const proto = await shipActor.getTokenDocument({
     x: topLeftX,
     y: topLeftY,
-    width,
-    height,
+    width: tokW,
+    height: tokH,
     actorLink: true,
     disposition: 1,
     hidden: false,
@@ -290,12 +292,9 @@ async function executeTransitAsGM({
       await fromScene.deleteEmbeddedDocuments("Token", surfacePcTokenIds);
     }
 
-    const shipWidth = toScene.width >= 8000 ? 4 : 3;
     await ensurePartyShipTokenOnScene(toScene, {
       x: destCenter.x,
-      y: destCenter.y,
-      width: shipWidth,
-      height: shipWidth
+      y: destCenter.y
     });
 
     await game.settings.set(MODULE_ID, "partyShipState", {
@@ -320,12 +319,9 @@ async function executeTransitAsGM({
   if (transitMode === "ship-to-ship") {
     // Space-to-space jump (System <-> Planet Orbit): move shared Party Ship Token to destination Space Level
     const triggerToken = triggerTokenId ? fromScene.tokens.get(triggerTokenId) : null;
-    const shipWidth = toScene.width >= 10000 ? 5 : toScene.width >= 8000 ? 4 : 3;
     await ensurePartyShipTokenOnScene(toScene, {
       x: destCenter.x,
-      y: destCenter.y,
-      width: shipWidth,
-      height: shipWidth
+      y: destCenter.y
     });
     if (triggerToken && isPartyShipToken(triggerToken) && fromScene.id !== toScene.id) {
       await fromScene.deleteEmbeddedDocuments("Token", [triggerToken.id]);

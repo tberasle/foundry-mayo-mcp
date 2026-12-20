@@ -191,7 +191,8 @@ export const levelHandlers = {
       const delClones = async (typeName, col) => {
         const ids = col.contents
           .filter((d) => d.flags?.[MODULE_ID]?.shipDeckClone === true || (shipLevel && Array.from(d.levels ?? []).includes(shipLevel.id)))
-          .map((d) => d.id);
+          .map((d) => d.id)
+          .filter((id) => col.has(id));
         if (ids.length > 0) {
           await targetScene.deleteEmbeddedDocuments(typeName, ids);
         }
@@ -450,8 +451,10 @@ export const levelHandlers = {
           y: shipY,
           coordMode: shipCoordMode
         });
-        const sz = shipTokenSize ?? (targetScene.width >= 10000 ? 5 : targetScene.width >= 8000 ? 4 : 3);
-        const pxSize = sz * gridSize;
+        const szW = shipTokenSize ?? Number(shipActor.prototypeToken?.width ?? 1);
+        const szH = shipTokenSize ?? Number(shipActor.prototypeToken?.height ?? 1);
+        const pxW = szW * gridSize;
+        const pxH = szH * gridSize;
         const tokenClass = CONFIG.Token?.documentClass;
         const levelFields = {
           ...(hasSchemaField(tokenClass, "level") ? { level: spaceLevel.id } : {}),
@@ -464,10 +467,10 @@ export const levelHandlers = {
         );
         if (existingShip) {
           await existingShip.update({
-            x: Math.round(pos.x - pxSize / 2),
-            y: Math.round(pos.y - pxSize / 2),
-            width: sz,
-            height: sz,
+            x: Math.round(pos.x - pxW / 2),
+            y: Math.round(pos.y - pxH / 2),
+            width: szW,
+            height: szH,
             actorLink: true,
             disposition: 1,
             hidden: false,
@@ -476,10 +479,10 @@ export const levelHandlers = {
           placedShipToken = { id: existingShip.id, name: existingShip.name };
         } else {
           const proto = await shipActor.getTokenDocument({
-            x: Math.round(pos.x - pxSize / 2),
-            y: Math.round(pos.y - pxSize / 2),
-            width: sz,
-            height: sz,
+            x: Math.round(pos.x - pxW / 2),
+            y: Math.round(pos.y - pxH / 2),
+            width: szW,
+            height: szH,
             actorLink: true,
             disposition: 1,
             hidden: false,
