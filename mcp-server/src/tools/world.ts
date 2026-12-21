@@ -121,4 +121,28 @@ export function registerWorldTools(server: McpServer, bridge: FoundryBridge) {
     },
     async (params) => jsonResult(await bridge.request("world.cleanup_generated", params))
   );
+
+  server.tool(
+    "foundry_get_session_log",
+    "Read, bookmark, or prune the Foundry Session Activity Log (scene activations, ship/crew teleports, combat starts/ends/defeats, PC/ship item & currency changes, and RollTable draws). Stores up to 2,000 events in Foundry (configurable up to 10,000) for post-session reconstruction alongside audio transcripts.",
+    {
+      operation: z
+        .enum(["get", "mark", "clear"])
+        .optional()
+        .describe("Action to perform: 'get' (default) reads events + summary, 'mark' inserts a session boundary bookmark, 'clear' prunes old entries (beforeIso) or clears all (confirm: 'CLEAR_LOG')"),
+      since: z.union([z.string(), z.number()]).optional().describe("Filter events on or after this ISO timestamp or epoch ms (operation='get')"),
+      until: z.union([z.string(), z.number()]).optional().describe("Filter events on or before this ISO timestamp or epoch ms (operation='get')"),
+      types: z
+        .array(z.string())
+        .optional()
+        .describe("Optional event type prefix filters, e.g. ['scene', 'transit', 'combat', 'item', 'currency', 'rolltable', 'marker']"),
+      limit: z.number().int().min(1).max(2000).optional().describe("Max events to return (default 200, max 2000)"),
+      includeSummary: z.boolean().optional().describe("Include rolled-up timeline summary of scenes visited, transits, combats, item/currency changes, and RollTables (default true)"),
+      label: z.string().optional().describe("Bookmark title for operation='mark' (e.g., 'Session 5 End')"),
+      notes: z.string().optional().describe("Optional notes attached to the bookmark (operation='mark')"),
+      beforeIso: z.string().optional().describe("Prune only events older than this ISO timestamp (operation='clear')"),
+      confirm: z.string().optional().describe("Required safety string 'CLEAR_LOG' when clearing the entire log without beforeIso")
+    },
+    async (params) => jsonResult(await bridge.request("world.session_log", params))
+  );
 }

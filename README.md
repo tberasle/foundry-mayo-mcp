@@ -67,7 +67,7 @@ Then inside your world:
 
 | Category | Tools |
 | :--- | :--- |
-| **World & Recap** | `foundry_status`, `foundry_get_recap`, `foundry_list_chat`, `foundry_send_chat`, `foundry_get_combat`, `foundry_manage_combat`, `foundry_roll_dice`, `foundry_list_generated`, `foundry_cleanup_generated` |
+| **World & Recap** | `foundry_status`, `foundry_get_recap`, `foundry_get_session_log`, `foundry_list_chat`, `foundry_send_chat`, `foundry_get_combat`, `foundry_manage_combat`, `foundry_roll_dice`, `foundry_list_generated`, `foundry_cleanup_generated` |
 | **Files & Folders** | `foundry_browse_files`, `foundry_create_directory`, `foundry_upload_file`, `foundry_list_folders`, `foundry_create_folder`, `foundry_move_document`, `foundry_delete_folder` |
 | **Scenes & Maps** | `foundry_create_scene_from_file`, `foundry_import_dd2vtt`, `foundry_list_scenes`, `foundry_get_scene`, `foundry_create_scene`, `foundry_update_scene`, `foundry_delete_scene`, `foundry_activate_scene`, `foundry_manage_walls_lights` |
 | **Regions & Teleports** | `foundry_list_regions`, `foundry_create_region`, `foundry_delete_region`, `foundry_link_scenes` |

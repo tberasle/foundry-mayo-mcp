@@ -1,4 +1,5 @@
 import { getFolderPath, MODULE_ID } from "./utils.mjs";
+import { recordSessionEvent } from "./session-logger.mjs";
 
 const SOCKET_CHANNEL = `module.${MODULE_ID}`;
 const RECENT_TRANSITS = new Map();
@@ -277,6 +278,16 @@ async function executeTransitAsGM({
       dockedSurfaceSceneId: toScene.id
     });
     await toScene.activate();
+    recordSessionEvent("transit.execute", {
+      transitMode,
+      fromSceneId: fromScene.id,
+      fromSceneName: fromScene.name,
+      toSceneId: toScene.id,
+      toSceneName: toScene.name,
+      sceneId: toScene.id,
+      sceneName: toScene.name,
+      summary: `Transit (${transitMode}): ${fromScene.name} -> ${toScene.name}`
+    });
     ui.notifications.info(`Landed at ${toScene.name} — crew disembarked!`);
     return { ok: true, transitMode, toSceneId: toScene.id };
   }
@@ -312,6 +323,16 @@ async function executeTransitAsGM({
         // scene.activate() already pulls users to initialLevel
       }
     }
+    recordSessionEvent("transit.execute", {
+      transitMode,
+      fromSceneId: fromScene.id,
+      fromSceneName: fromScene.name,
+      toSceneId: toScene.id,
+      toSceneName: toScene.name,
+      sceneId: toScene.id,
+      sceneName: toScene.name,
+      summary: `Transit (${transitMode}): ${fromScene.name} -> ${toScene.name}`
+    });
     ui.notifications.info(`Launched into ${toScene.name}!`);
     return { ok: true, transitMode, toSceneId: toScene.id };
   }
@@ -333,6 +354,16 @@ async function executeTransitAsGM({
       dockedSurfaceSceneId: null
     });
     await toScene.activate();
+    recordSessionEvent("transit.execute", {
+      transitMode,
+      fromSceneId: fromScene.id,
+      fromSceneName: fromScene.name,
+      toSceneId: toScene.id,
+      toSceneName: toScene.name,
+      sceneId: toScene.id,
+      sceneName: toScene.name,
+      summary: `Transit (${transitMode}): ${fromScene.name} -> ${toScene.name}`
+    });
     ui.notifications.info(`Entered ${toScene.name}!`);
     return { ok: true, transitMode, toSceneId: toScene.id };
   }

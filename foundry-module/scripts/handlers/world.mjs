@@ -1,5 +1,11 @@
 import { getSystemAdapter } from "../adapters/index.mjs";
 import { getFolderPath, MODULE_ID } from "../utils.mjs";
+import {
+  clearSessionLog,
+  flushSessionLogNow,
+  getSessionLogEntries,
+  recordSessionEvent
+} from "../session-logger.mjs";
 
 export const worldHandlers = {
   "world.status": async () => {
@@ -407,5 +413,37 @@ export const worldHandlers = {
     }
 
     return { dryRun: false, deletedCount: deleted.length, deleted };
+  },
+
+  "world.session_log": async ({
+    operation = "get",
+    since,
+    until,
+    types,
+    limit = 200,
+    includeSummary = true,
+    label,
+    notes,
+    beforeIso,
+    confirm
+  } = {}) => {
+    switch (operation) {
+      case "get":
+        return await getSessionLogEntries({ since, until, types, limit, includeSummary });
+      case "mark": {
+        if (!label) throw new Error("label is required for operation='mark' (e.g., 'Session 5 End').");
+        const entry = recordSessionEvent("session.marker", {
+          label: String(label),
+          notes: notes ? String(notes) : "",
+          summary: `Session marker: ${String(label)}`
+        });
+        await flushSessionLogNow();
+        return { marked: true, entry };
+      }
+      case "clear":
+        return await clearSessionLog({ beforeIso, confirm });
+      default:
+        throw new Error(`Unsupported session_log operation: "${operation}"`);
+    }
   }
 };

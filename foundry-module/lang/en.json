@@ -18,7 +18,11 @@
       "PartyShipSceneName": "Party Ship Interior Template Scene",
       "PartyShipSceneHint": "Source Scene (e.g., 'Party Ship') whose ship interior tiles, walls, and lights are cloned into Level 2 ('Ship Deck') of Space/Orbital maps.",
       "PartyActorFolderName": "Active Party PCs Folder",
-      "PartyActorFolderHint": "Actors sidebar folder holding the active Player Characters disembarked onto planet surfaces and placed on the Ship Deck (default: 'PCs')."
+      "PartyActorFolderHint": "Actors sidebar folder holding the active Player Characters disembarked onto planet surfaces and placed on the Ship Deck (default: 'PCs').",
+      "SessionLogEnabledName": "Enable Session Activity Logging",
+      "SessionLogEnabledHint": "Passively record scene activations, ship/crew teleports, combats, PC inventory/currency changes, and RollTable draws for post-session planning.",
+      "SessionLogMaxName": "Session Log Max Entries",
+      "SessionLogMaxHint": "Rolling buffer capacity inside Foundry world settings (default: 2000 events, ~15-30 sessions). Archive older logs locally with /post-session for unlimited history."
     }
   }
 }

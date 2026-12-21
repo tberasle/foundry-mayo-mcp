@@ -3,6 +3,13 @@ import { MayoBridgeClient } from "./bridge-client.mjs";
 import { registerCustomHandler, listRegisteredActions } from "./handlers/index.mjs";
 import { registerSystemAdapter, getSystemAdapter } from "./adapters/index.mjs";
 import { transitApi } from "./transit-engine.mjs";
+import {
+  registerSessionLogSettings,
+  registerSessionLogHooks,
+  recordSessionEvent,
+  getSessionLogEntries,
+  clearSessionLog
+} from "./session-logger.mjs";
 
 const bridge = new MayoBridgeClient();
 
@@ -98,6 +105,8 @@ Hooks.once("init", () => {
     type: Object,
     default: {}
   });
+
+  registerSessionLogSettings();
 });
 
 Hooks.once("ready", () => {
@@ -112,11 +121,17 @@ Hooks.once("ready", () => {
       listActions: listRegisteredActions,
       registerSystemAdapter,
       getSystemAdapter,
-      transit: transitApi
+      transit: transitApi,
+      sessionLog: {
+        record: recordSessionEvent,
+        get: getSessionLogEntries,
+        clear: clearSessionLog
+      }
     };
   }
 
   transitApi.registerSocketListener();
+  registerSessionLogHooks();
 
   if (game.user?.isGM) {
     bridge.start();
