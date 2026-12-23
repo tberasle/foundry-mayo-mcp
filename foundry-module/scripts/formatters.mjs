@@ -449,6 +449,19 @@ export function formatDnd5eActorState(actor) {
     return out;
   });
 
+  const rawCurrency = sys.currency ? toPlainJson(sys.currency) : null;
+  const sourceCurrency = actor._source?.system?.currency;
+  let currency = rawCurrency;
+  if (sourceCurrency && typeof sourceCurrency === "object") {
+    for (const [denom, val] of Object.entries(sourceCurrency)) {
+      if (currency && Object.prototype.hasOwnProperty.call(currency, denom)) continue;
+      if (typeof val === "number" && val !== 0) {
+        if (!currency) currency = {};
+        currency[denom] = val;
+      }
+    }
+  }
+
   const state = {
     hp,
     ac: sys.attributes?.ac?.value ?? sys.attributes?.ac?.flat ?? null,
@@ -459,7 +472,7 @@ export function formatDnd5eActorState(actor) {
       : {}),
     level: sys.details?.level ?? null,
     ...(xp !== undefined ? { xp } : {}),
-    currency: sys.currency ? toPlainJson(sys.currency) : null,
+    currency,
     spells: extractActiveSpells(sys.spells),
     resources: extractActiveResources(sys.resources),
     statuses,

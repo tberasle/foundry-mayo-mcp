@@ -340,6 +340,22 @@ test("3. Actor state view (PC + Dark Matter ship) & statblock view", () => {
   const shipStateBytes = Buffer.byteLength(JSON.stringify(shipState));
   assert.ok(shipStateBytes < shipSysBytes, `Expected ship state (${shipStateBytes}B) < raw system (${shipSysBytes}B)`);
   recordSaving("ship state view vs raw system (Freelancer)", shipSysBytes, shipStateBytes);
+
+  // Legacy currency preservation: live Dark Matter `cr` stays primary while non-zero `_source` coins (e.g. `gp: 23`) are preserved.
+  const legacyPc = {
+    id: "pc-legacy",
+    name: "Clawhand Pete",
+    type: "character",
+    _source: { system: { currency: { cr: 1900, pp: 0, gp: 23, ep: 0, sp: 0, cp: 0 } } },
+    system: {
+      currency: { cr: 1900 },
+      attributes: { hp: { value: 24, max: 24 }, ac: { value: 14 } },
+      details: { level: 3 }
+    },
+    items: [],
+    effects: []
+  };
+  assert.deepEqual(formatDnd5eActorState(legacyPc).currency, { cr: 1900, gp: 23 });
 });
 
 test("4. Compendium stripFoundryBookkeeping and formatCompendiumSummary", () => {
