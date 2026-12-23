@@ -19,6 +19,20 @@ function resolvePack(packId) {
   throw new Error(`Compendium pack not found: "${packId}"`);
 }
 
+function getCompendiumFolderPath(pack, folderRef) {
+  if (!folderRef) return null;
+  let cur = typeof folderRef === "string" ? pack?.folders?.get(folderRef) : folderRef;
+  if (!cur) return typeof folderRef === "string" ? folderRef : null;
+  const parts = [];
+  let guard = 0;
+  while (cur && guard++ < 20) {
+    if (cur.name) parts.unshift(cur.name);
+    const parent = cur.folder;
+    cur = typeof parent === "string" ? pack?.folders?.get(parent) : parent;
+  }
+  return parts.length > 0 ? parts.join("/") : null;
+}
+
 /**
  * Find or recursively create a nested folder path inside a specific Compendium pack.
  */
@@ -98,11 +112,7 @@ export const compendiumHandlers = {
             const fieldValues = {};
             for (const f of extraFields) {
               if (f === "folder") {
-                const rawFolder = entry.folder;
-                fieldValues.folder =
-                  typeof rawFolder === "string"
-                    ? pack.folders?.get(rawFolder)?.name ?? rawFolder
-                    : rawFolder?.name ?? null;
+                fieldValues.folder = getCompendiumFolderPath(pack, entry.folder);
               } else {
                 const val = getByPath(entry, f);
                 if (val !== undefined) fieldValues[f] = val;
@@ -132,13 +142,14 @@ export const compendiumHandlers = {
 
     const obj = doc.toObject();
     if (view === "summary") {
+      const pack = doc.pack ? game.packs.get(doc.pack) : null;
       return formatCompendiumSummary(obj, {
         documentName: doc.documentName,
         uuid: doc.uuid,
         id: doc.id,
         name: doc.name,
         packId: doc.pack ?? null,
-        folder: doc.folder?.name ?? null
+        folder: getCompendiumFolderPath(pack, doc.folder)
       });
     }
 

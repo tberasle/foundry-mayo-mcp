@@ -430,6 +430,52 @@ test("4. Compendium stripFoundryBookkeeping and formatCompendiumSummary", () => 
     Buffer.byteLength(JSON.stringify(monsterDoc)),
     Buffer.byteLength(JSON.stringify(summary))
   );
+
+  // Ship compendium summary must NOT duplicate biography/abilities/shipSystem
+  const shipBio = "Nightmare chitin cruiser powered by psionic primarchs.";
+  const shipCompDoc = {
+    _id: "s1",
+    name: "Stygian",
+    type: "mage-hand-press-dark-matter.ship",
+    img: "ships/stygian.png",
+    system: {
+      attributes: {
+        hp: { value: 230, max: 230 },
+        ac: { value: 18 },
+        sp: { value: 24, max: 24 },
+        slots: { value: 12, max: 15 },
+        engine: { class: 8 },
+        maneuverability: 45,
+        capacity: { cargo: { value: 65000, units: "tn" } }
+      },
+      details: { cr: 14, crWithFighters: 17, biography: { value: `<p>${shipBio}</p>` } },
+      passengers: { max: 750, value: [] },
+      traits: { size: "mega-cruiser", di: { value: ["poison", "psychic"] } },
+      abilities: { str: { value: 10 }, dex: { value: 10 } },
+      bioCore: "organic"
+    },
+    items: [{ _id: "i1", name: "Dark Wave", type: "feat", system: {} }],
+    effects: []
+  };
+  const shipSummary = formatCompendiumSummary(shipCompDoc, {
+    documentName: "Actor",
+    uuid: "Compendium.world.darkmatter-generated.Actor.s1",
+    id: "s1",
+    name: "Stygian",
+    packId: "world.darkmatter-generated",
+    folder: "Ships/Wrothian"
+  });
+  assert.equal("shipSystem" in shipSummary, false);
+  assert.deepEqual(shipSummary.ship.sp, { value: 24, max: 24 });
+  assert.deepEqual(shipSummary.ship.slots, { value: 12, max: 15 });
+  assert.deepEqual(shipSummary.ship.engine, { class: 8 });
+  assert.deepEqual(shipSummary.ship.capacity, { cargo: { value: 65000, units: "tn" } });
+  assert.deepEqual(shipSummary.ship.passengers, { max: 750, value: [] });
+  assert.equal(shipSummary.ship.crWithFighters, 17);
+  assert.deepEqual(shipSummary.ship.extra, { bioCore: "organic" });
+  assert.equal("traits" in shipSummary.ship, false);
+  assert.equal(shipSummary.statblock.biography, shipBio);
+  assert.equal(JSON.stringify(shipSummary).split(shipBio).length - 1, 1);
 });
 
 test("5. collectChangedDocuments detects embedded JournalEntryPage and Actor Item edits", () => {

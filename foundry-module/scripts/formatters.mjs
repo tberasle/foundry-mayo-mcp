@@ -482,69 +482,78 @@ export function formatDnd5eActorState(actor) {
 
   // Compact, lossless ship state for Dark Matter ships/frames/vehicles (avoids verbose abilities/encumbrance bloat).
   if (actor.type !== "character" && actor.type !== "npc") {
-    const STANDARD_SYS_KEYS = new Set([
-      "abilities",
-      "attributes",
-      "bonuses",
-      "crew",
-      "currency",
-      "details",
-      "passengers",
-      "resources",
-      "scale",
-      "skills",
-      "source",
-      "spells",
-      "traits"
-    ]);
-    const ship = {
-      size: sys.traits?.size ?? null
-    };
-    if (sys.attributes?.sp) {
-      ship.sp = {
-        value: sys.attributes.sp.value ?? 0,
-        max: sys.attributes.sp.max ?? 0
-      };
-    }
-    if (sys.attributes?.slots) {
-      ship.slots = {
-        value: sys.attributes.slots.value ?? null,
-        max: sys.attributes.slots.max ?? null
-      };
-    }
-    if (sys.attributes?.engine !== undefined) ship.engine = toPlainJson(sys.attributes.engine);
-    if (sys.attributes?.maneuverability !== undefined) ship.maneuverability = sys.attributes.maneuverability;
-    if (sys.attributes?.capacity !== undefined) ship.capacity = toPlainJson(sys.attributes.capacity);
-    if (sys.attributes?.movement) {
-      const m = sys.attributes.movement;
-      ship.movement = {
-        ...(m.walk !== undefined ? { walk: m.walk } : {}),
-        ...(m.fly !== undefined ? { fly: m.fly } : {}),
-        ...(m.units !== undefined ? { units: m.units } : {})
-      };
-    }
-    if (sys.attributes?.price !== undefined) ship.price = toPlainJson(sys.attributes.price);
-    if (sys.crew !== undefined) ship.crew = toPlainJson(sys.crew);
-    if (sys.passengers !== undefined) ship.passengers = toPlainJson(sys.passengers);
-    if (sys.details?.crWithFighters !== undefined) ship.crWithFighters = sys.details.crWithFighters;
-    if (sys.traits) {
-      const shipTraits = {};
-      for (const k of ["di", "dr", "dv", "ci"]) {
-        if (sys.traits[k] !== undefined) shipTraits[k] = toPlainJson(sys.traits[k]);
-      }
-      if (Object.keys(shipTraits).length > 0) ship.traits = shipTraits;
-    }
-    const extra = {};
-    for (const [k, v] of Object.entries(sys)) {
-      if (!STANDARD_SYS_KEYS.has(k) && v !== undefined && typeof v !== "function") {
-        extra[k] = toPlainJson(v);
-      }
-    }
-    if (Object.keys(extra).length > 0) ship.extra = extra;
-    state.ship = ship;
+    state.ship = extractShipSummary(sys, { includeTraits: true });
   }
 
   return state;
+}
+
+const STANDARD_SYS_KEYS = new Set([
+  "abilities",
+  "attributes",
+  "bonuses",
+  "crew",
+  "currency",
+  "details",
+  "passengers",
+  "resources",
+  "scale",
+  "skills",
+  "source",
+  "spells",
+  "traits"
+]);
+
+/**
+ * Compact, lossless Dark Matter ship/frame/vehicle summary extracted from `system`.
+ * Avoids repeating verbose `abilities`/`encumbrance` boilerplate (and optionally `traits`).
+ */
+export function extractShipSummary(sys = {}, { includeTraits = true } = {}) {
+  const ship = {
+    size: sys.traits?.size ?? null
+  };
+  if (sys.attributes?.sp) {
+    ship.sp = {
+      value: sys.attributes.sp.value ?? 0,
+      max: sys.attributes.sp.max ?? 0
+    };
+  }
+  if (sys.attributes?.slots) {
+    ship.slots = {
+      value: sys.attributes.slots.value ?? null,
+      max: sys.attributes.slots.max ?? null
+    };
+  }
+  if (sys.attributes?.engine !== undefined) ship.engine = toPlainJson(sys.attributes.engine);
+  if (sys.attributes?.maneuverability !== undefined) ship.maneuverability = sys.attributes.maneuverability;
+  if (sys.attributes?.capacity !== undefined) ship.capacity = toPlainJson(sys.attributes.capacity);
+  if (sys.attributes?.movement) {
+    const m = sys.attributes.movement;
+    ship.movement = {
+      ...(m.walk !== undefined ? { walk: m.walk } : {}),
+      ...(m.fly !== undefined ? { fly: m.fly } : {}),
+      ...(m.units !== undefined ? { units: m.units } : {})
+    };
+  }
+  if (sys.attributes?.price !== undefined) ship.price = toPlainJson(sys.attributes.price);
+  if (sys.crew !== undefined) ship.crew = toPlainJson(sys.crew);
+  if (sys.passengers !== undefined) ship.passengers = toPlainJson(sys.passengers);
+  if (sys.details?.crWithFighters !== undefined) ship.crWithFighters = sys.details.crWithFighters;
+  if (includeTraits && sys.traits) {
+    const shipTraits = {};
+    for (const k of ["di", "dr", "dv", "ci"]) {
+      if (sys.traits[k] !== undefined) shipTraits[k] = toPlainJson(sys.traits[k]);
+    }
+    if (Object.keys(shipTraits).length > 0) ship.traits = shipTraits;
+  }
+  const extra = {};
+  for (const [k, v] of Object.entries(sys)) {
+    if (!STANDARD_SYS_KEYS.has(k) && v !== undefined && typeof v !== "function") {
+      extra[k] = toPlainJson(v);
+    }
+  }
+  if (Object.keys(extra).length > 0) ship.extra = extra;
+  return ship;
 }
 
 /**
@@ -638,20 +647,6 @@ export function formatDnd5eActorStatblock(actor) {
   return statblock;
 }
 
-function convertHtmlFieldsToPlainText(value) {
-  if (value === null || typeof value !== "object") return value;
-  if (Array.isArray(value)) return value.map(convertHtmlFieldsToPlainText);
-  const out = {};
-  for (const [k, v] of Object.entries(value)) {
-    if (k === "value" && typeof v === "string" && /<[^>]+>/.test(v)) {
-      out[k] = htmlToPlainText(v);
-    } else {
-      out[k] = convertHtmlFieldsToPlainText(v);
-    }
-  }
-  return out;
-}
-
 /**
  * Compact labeled summary for Compendium documents (`view: "summary"`).
  */
@@ -677,7 +672,8 @@ export function formatCompendiumSummary(
       statblock: formatDnd5eActorStatblock(docObj)
     };
     if (docObj.type !== "character" && docObj.type !== "npc") {
-      out.shipSystem = convertHtmlFieldsToPlainText(stripFoundryBookkeeping(docObj.system ?? {}));
+      // `statblock` already holds biography, abilities, hp, ac, and traits; omit duplicates here.
+      out.ship = extractShipSummary(docObj.system ?? {}, { includeTraits: false });
     }
     return out;
   }
