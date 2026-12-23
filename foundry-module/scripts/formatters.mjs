@@ -180,20 +180,59 @@ export function formatChatMessage(m, { contentMode = "text", resolveUserName } =
   return formatted;
 }
 
+/**
+ * Convert live Foundry v14 values (including `Set` and `Map` on DataModel fields)
+ * into plain JSON-safe values so `JSON.stringify` never turns a `Set` into `{}`.
+ */
+export function toPlainJson(value, seen = new WeakSet()) {
+  if (value === null || value === undefined) return value;
+  const t = typeof value;
+  if (t !== "object") return value;
+
+  if (value instanceof Set) {
+    return Array.from(value, (v) => toPlainJson(v, seen));
+  }
+  if (value instanceof Map) {
+    const out = {};
+    for (const [k, v] of value.entries()) {
+      out[String(k)] = toPlainJson(v, seen);
+    }
+    return out;
+  }
+  if (seen.has(value)) return undefined;
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      return value.map((v) => toPlainJson(v, seen));
+    }
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (typeof v === "function" || v === undefined) continue;
+      out[k] = toPlainJson(v, seen);
+    }
+    return out;
+  } finally {
+    seen.delete(value);
+  }
+}
+
 const BOOKKEEPING_KEYS = new Set(["_stats", "ownership", "sort"]);
 
 function cloneWithoutBookkeeping(value, stripEmbedded = false) {
   if (value === null || typeof value !== "object") return value;
   if (Array.isArray(value)) {
-    return value.map((item) => (stripEmbedded ? cloneWithoutBookkeeping(item, false) : structuredClone(item)));
+    return value.map((item) => (stripEmbedded ? cloneWithoutBookkeeping(item, false) : toPlainJson(item)));
+  }
+  if (value instanceof Set || value instanceof Map) {
+    return toPlainJson(value);
   }
   const out = {};
   for (const [k, v] of Object.entries(value)) {
-    if (BOOKKEEPING_KEYS.has(k)) continue;
+    if (BOOKKEEPING_KEYS.has(k) || typeof v === "function" || v === undefined) continue;
     if (stripEmbedded && (k === "items" || k === "effects" || k === "pages") && Array.isArray(v)) {
       out[k] = v.map((emb) => cloneWithoutBookkeeping(emb, false));
     } else {
-      out[k] = structuredClone(v);
+      out[k] = toPlainJson(v);
     }
   }
   return out;
@@ -420,7 +459,7 @@ export function formatDnd5eActorState(actor) {
       : {}),
     level: sys.details?.level ?? null,
     ...(xp !== undefined ? { xp } : {}),
-    currency: sys.currency ? structuredClone(sys.currency) : null,
+    currency: sys.currency ? toPlainJson(sys.currency) : null,
     spells: extractActiveSpells(sys.spells),
     resources: extractActiveResources(sys.resources),
     statuses,
@@ -428,9 +467,68 @@ export function formatDnd5eActorState(actor) {
     items
   };
 
-  // Safeguard for Dark Matter ships/frames/vehicles so custom hull/shield/crew/cargo stats are never lost.
+  // Compact, lossless ship state for Dark Matter ships/frames/vehicles (avoids verbose abilities/encumbrance bloat).
   if (actor.type !== "character" && actor.type !== "npc") {
-    state.systemExtra = stripFoundryBookkeeping(sys);
+    const STANDARD_SYS_KEYS = new Set([
+      "abilities",
+      "attributes",
+      "bonuses",
+      "crew",
+      "currency",
+      "details",
+      "passengers",
+      "resources",
+      "scale",
+      "skills",
+      "source",
+      "spells",
+      "traits"
+    ]);
+    const ship = {
+      size: sys.traits?.size ?? null
+    };
+    if (sys.attributes?.sp) {
+      ship.sp = {
+        value: sys.attributes.sp.value ?? 0,
+        max: sys.attributes.sp.max ?? 0
+      };
+    }
+    if (sys.attributes?.slots) {
+      ship.slots = {
+        value: sys.attributes.slots.value ?? null,
+        max: sys.attributes.slots.max ?? null
+      };
+    }
+    if (sys.attributes?.engine !== undefined) ship.engine = toPlainJson(sys.attributes.engine);
+    if (sys.attributes?.maneuverability !== undefined) ship.maneuverability = sys.attributes.maneuverability;
+    if (sys.attributes?.capacity !== undefined) ship.capacity = toPlainJson(sys.attributes.capacity);
+    if (sys.attributes?.movement) {
+      const m = sys.attributes.movement;
+      ship.movement = {
+        ...(m.walk !== undefined ? { walk: m.walk } : {}),
+        ...(m.fly !== undefined ? { fly: m.fly } : {}),
+        ...(m.units !== undefined ? { units: m.units } : {})
+      };
+    }
+    if (sys.attributes?.price !== undefined) ship.price = toPlainJson(sys.attributes.price);
+    if (sys.crew !== undefined) ship.crew = toPlainJson(sys.crew);
+    if (sys.passengers !== undefined) ship.passengers = toPlainJson(sys.passengers);
+    if (sys.details?.crWithFighters !== undefined) ship.crWithFighters = sys.details.crWithFighters;
+    if (sys.traits) {
+      const shipTraits = {};
+      for (const k of ["di", "dr", "dv", "ci"]) {
+        if (sys.traits[k] !== undefined) shipTraits[k] = toPlainJson(sys.traits[k]);
+      }
+      if (Object.keys(shipTraits).length > 0) ship.traits = shipTraits;
+    }
+    const extra = {};
+    for (const [k, v] of Object.entries(sys)) {
+      if (!STANDARD_SYS_KEYS.has(k) && v !== undefined && typeof v !== "function") {
+        extra[k] = toPlainJson(v);
+      }
+    }
+    if (Object.keys(extra).length > 0) ship.extra = extra;
+    state.ship = ship;
   }
 
   return state;
@@ -473,7 +571,7 @@ export function formatDnd5eActorStatblock(actor) {
   const rawTraits = sys.traits ?? {};
   const traits = {};
   for (const key of ["di", "dr", "dv", "ci", "languages"]) {
-    if (rawTraits[key] !== undefined) traits[key] = structuredClone(rawTraits[key]);
+    if (rawTraits[key] !== undefined) traits[key] = toPlainJson(rawTraits[key]);
   }
 
   const activeSpells = extractActiveSpells(sys.spells);
@@ -513,8 +611,8 @@ export function formatDnd5eActorStatblock(actor) {
         }
       : null,
     ac: sys.attributes?.ac?.value ?? sys.attributes?.ac?.flat ?? null,
-    speed: sys.attributes?.movement ? structuredClone(sys.attributes.movement) : null,
-    senses: sys.attributes?.senses ? structuredClone(sys.attributes.senses) : null,
+    speed: sys.attributes?.movement ? toPlainJson(sys.attributes.movement) : null,
+    senses: sys.attributes?.senses ? toPlainJson(sys.attributes.senses) : null,
     abilities,
     proficientSkills,
     traits,

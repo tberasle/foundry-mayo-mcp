@@ -13,7 +13,7 @@ async function main() {
 
   const server = new McpServer({
     name: "foundry-mayo-mcp",
-    version: "0.2.9"
+    version: "0.2.10"
   });
 
   registerAllTools(server, bridge, config.defaultUploadDir);

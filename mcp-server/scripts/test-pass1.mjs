@@ -192,7 +192,7 @@ test("3. Actor state view (PC + Dark Matter ship) & statblock view", () => {
         death: { success: 1, failure: 0 },
         exhaustion: 1,
         inspiration: true,
-        movement: { walk: 30, fly: 0 },
+        movement: { walk: 30, fly: 0, ignoredDifficultTerrain: new Set(["rubble"]) },
         senses: { darkvision: 60 },
         spellcasting: "int"
       },
@@ -213,7 +213,7 @@ test("3. Actor state view (PC + Dark Matter ship) & statblock view", () => {
         primary: { label: "Surge Cells", value: 2, max: 3 },
         secondary: { label: "", value: 0, max: 0 }
       },
-      traits: { size: "med", di: { value: [] }, dr: { value: ["lightning"] }, languages: { value: ["common", "vect"] } }
+      traits: { size: "med", di: { value: new Set() }, dr: { value: new Set(["lightning"]) }, languages: { value: new Set(["common", "vect"]) } }
     },
     items: [
       { id: "it1", name: "Pulse Carbine", type: "weapon", system: { quantity: 1, equipped: true, uses: { value: 4, max: 6, spent: 2 }, damage: { base: { number: 2, denomination: 6, bonus: "4" } } } },
@@ -241,11 +241,17 @@ test("3. Actor state view (PC + Dark Matter ship) & statblock view", () => {
   assert.deepEqual(state.items[3].prepared, { mode: "prepared", prepared: true });
   assert.equal(state.items[5].attuned, true);
   assert.equal("systemExtra" in state, false);
+  assert.equal("ship" in state, false);
 
   const statblock = formatDnd5eActorStatblock(pc);
+  const statblockJson = JSON.parse(JSON.stringify(statblock));
   assert.deepEqual(Object.keys(statblock.proficientSkills), ["dat", "pil", "ste", "inv", "prc"]);
   assert.equal(statblock.biography, "Ex-Hegemony scout turning privateer.");
   assert.equal(statblock.items[0].damage, "2d6+4");
+  assert.deepEqual(statblockJson.traits.dr.value, ["lightning"]);
+  assert.deepEqual(statblockJson.traits.di.value, []);
+  assert.deepEqual(statblockJson.traits.languages.value, ["common", "vect"]);
+  assert.deepEqual(statblockJson.speed.ignoredDifficultTerrain, ["rubble"]);
 
   const fullDumpBytes = Buffer.byteLength(JSON.stringify(pc.system));
   const stateBytes = Buffer.byteLength(JSON.stringify(state));
@@ -253,26 +259,87 @@ test("3. Actor state view (PC + Dark Matter ship) & statblock view", () => {
   recordSaving("actor state view vs raw system (+adds item details)", fullDumpBytes, stateBytes);
   recordSaving("actor statblock view vs raw system", fullDumpBytes, statblockBytes);
 
-  // Dark Matter ship safeguard: non-character/npc retains custom ship systemExtra
+  // Dark Matter Freelancer-shaped ship safeguard: compact `ship` block, Sets->Arrays, custom extra keys kept, smaller than raw `system`.
+  const shipAbilityBoilerplate = (v) => ({
+    value: v,
+    proficient: 0,
+    max: 20,
+    bonuses: { check: "", save: "" },
+    check: { roll: { min: null, max: null, mode: 0 } },
+    save: { roll: { min: null, max: null, mode: 0 }, value: 0 },
+    mod: Math.floor((v - 10) / 2),
+    checkProf: { deterministic: false, _baseProficiency: 3, multiplier: 0, rounding: "down" },
+    saveProf: { deterministic: false, _baseProficiency: 3, multiplier: 0, rounding: "down" },
+    checkBonus: 0,
+    saveBonus: 0
+  });
   const ship = {
     id: "ship1",
-    name: "Starling Cutter",
+    name: "Freelancer",
     type: "mage-hand-press-dark-matter.ship",
     _stats: { modifiedTime: 100 },
     system: {
-      attributes: { hp: { value: 180, max: 200 }, ac: { value: 14 } },
+      currency: { cr: 0 },
+      abilities: {
+        str: shipAbilityBoilerplate(10),
+        dex: shipAbilityBoilerplate(10),
+        con: shipAbilityBoilerplate(10),
+        int: shipAbilityBoilerplate(0),
+        wis: shipAbilityBoilerplate(0),
+        cha: shipAbilityBoilerplate(0)
+      },
+      attributes: {
+        hp: { value: 100, max: 100, temp: 0, tempmax: 0 },
+        ac: { value: 15, flat: 15 },
+        sp: { value: 12, max: 12 },
+        slots: { value: 14, max: 18 },
+        engine: { class: 3 },
+        maneuverability: 90,
+        capacity: { cargo: { value: 70, units: "tn" } },
+        movement: { walk: 3000, fly: 0, units: "ft", ignoredDifficultTerrain: new Set() },
+        price: { value: 14050, denomination: "cr" },
+        encumbrance: {
+          multipliers: { encumbered: "1", heavilyEncumbered: "1", maximum: "1", overall: "1" },
+          thresholds: { encumbered: 140000, heavilyEncumbered: 140000, maximum: 140000 },
+          value: 0,
+          max: 140000
+        }
+      },
+      crew: { value: [], max: 5, selectedGunner: null },
+      passengers: { value: [], max: 8 },
+      details: { cr: 5, crWithFighters: 6, xp: { value: 1800 } },
+      traits: {
+        size: "mega-transport",
+        di: { value: new Set(["poison", "psychic"]), custom: "", bypasses: new Set() },
+        dr: { value: new Set(), custom: "", bypasses: new Set() },
+        dv: { value: new Set(), custom: "", bypasses: new Set() },
+        ci: { value: new Set(), custom: "" }
+      },
       shields: { value: 40, max: 60 },
       megahp: true,
-      fuel: 8,
-      cargo: { used: 12, max: 25 }
+      fuel: 8
     },
-    items: [{ id: "w1", name: "Twin Railgun", type: "weapon", system: { quantity: 1 } }],
+    items: [{ id: "w1", name: "Twin Railgun", type: "weapon", system: { quantity: 1, equipped: true } }],
     effects: []
   };
   const shipState = formatDnd5eActorState(ship);
-  assert.equal(shipState.systemExtra.shields.value, 40);
-  assert.equal(shipState.systemExtra.megahp, true);
-  assert.equal(shipState.systemExtra.cargo.max, 25);
+  const shipStateJson = JSON.parse(JSON.stringify(shipState));
+  assert.equal("systemExtra" in shipStateJson, false);
+  assert.deepEqual(shipStateJson.ship.sp, { value: 12, max: 12 });
+  assert.deepEqual(shipStateJson.ship.slots, { value: 14, max: 18 });
+  assert.deepEqual(shipStateJson.ship.engine, { class: 3 });
+  assert.equal(shipStateJson.ship.maneuverability, 90);
+  assert.deepEqual(shipStateJson.ship.capacity, { cargo: { value: 70, units: "tn" } });
+  assert.deepEqual(shipStateJson.ship.crew, { value: [], max: 5, selectedGunner: null });
+  assert.deepEqual(shipStateJson.ship.passengers, { value: [], max: 8 });
+  assert.equal(shipStateJson.ship.crWithFighters, 6);
+  assert.deepEqual(shipStateJson.ship.traits.di.value, ["poison", "psychic"]);
+  assert.deepEqual(shipStateJson.ship.extra, { shields: { value: 40, max: 60 }, megahp: true, fuel: 8 });
+
+  const shipSysBytes = Buffer.byteLength(JSON.stringify(ship.system));
+  const shipStateBytes = Buffer.byteLength(JSON.stringify(shipState));
+  assert.ok(shipStateBytes < shipSysBytes, `Expected ship state (${shipStateBytes}B) < raw system (${shipSysBytes}B)`);
+  recordSaving("ship state view vs raw system (Freelancer)", shipSysBytes, shipStateBytes);
 });
 
 test("4. Compendium stripFoundryBookkeeping and formatCompendiumSummary", () => {
