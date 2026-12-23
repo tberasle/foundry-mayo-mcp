@@ -14,6 +14,7 @@ import {
 } from "./factory/lib/refs.mjs";
 import { buildReviewDocs } from "./factory/build-review.mjs";
 import { compileBlueprint } from "./factory/apply-blueprint.mjs";
+import { readExistingManifest, readJsonFile, writeManifest } from "./factory/lib/manifest.mjs";
 import {
   collectSessionBundle,
   findLastProcessedMarker,
@@ -549,4 +550,32 @@ test("7. collectSessionBundle filters PCs strictly and auto-selects player-owned
   const resB = await collectSessionBundle(makeMockClient(fallbackActors), { repoRoot, outDir, pcFolder: "PCs" });
   assert.equal(resB.ok, true);
   assert.deepEqual(requestedActorIds.sort(), ["pc1", "ship3"]);
+});
+
+test("8. readJsonFile and manifest helpers handle UTF-8 BOM JSON cleanly", () => {
+  const repoRoot = makeTempRepo();
+  const manifestPath = path.join(repoRoot, "campaign-notes", "systems", "test-bom.json");
+  fs.mkdirSync(path.dirname(manifestPath), { recursive: true });
+  const originalCreatedAt = "2026-12-01T12:00:00Z";
+  fs.writeFileSync(
+    manifestPath,
+    "\uFEFF" + JSON.stringify({ schemaVersion: 2, slug: "test-bom", createdAt: originalCreatedAt }, null, 2),
+    "utf8"
+  );
+
+  const parsed = readJsonFile(manifestPath);
+  assert.equal(parsed.slug, "test-bom");
+  assert.equal(parsed.createdAt, originalCreatedAt);
+
+  const existing = readExistingManifest(manifestPath);
+  assert.equal(existing?.createdAt, originalCreatedAt);
+
+  const { data } = writeManifest(
+    { kind: "star-system", name: "Test BOM", slug: "test-bom", batch: "system-test-bom", rootFolder: "Generated Systems/Test BOM" },
+    { folders: [], scenes: [], journals: [], actors: [], loot: [], rollTables: [], links: [], playlist: null },
+    repoRoot
+  );
+  assert.equal(data.createdAt, originalCreatedAt);
+  const writtenRaw = fs.readFileSync(manifestPath, "utf8");
+  assert.equal(writtenRaw.startsWith("\uFEFF"), false);
 });

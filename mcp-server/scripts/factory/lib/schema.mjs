@@ -27,7 +27,7 @@ import {
   extractRefs,
   REF_KINDS
 } from "./refs.mjs";
-import { slugify, toPosixPath } from "./manifest.mjs";
+import { readJsonFile, slugify, toPosixPath } from "./manifest.mjs";
 
 const VALID_KINDS = new Set(["star-system", "ship-interior"]);
 const VALID_ROLES = new Set(["system", "orbit", "surface", "interior", "ship-deck", "station"]);
@@ -732,7 +732,7 @@ export function validateBlueprint(rawSpec, options = {}) {
       errors.push(`sector.sectorSlug "${spec.sector.sectorSlug}": sector.json not found at ${toPosixPath(sectorJsonPath)}.`);
     } else {
       try {
-        const sectorData = JSON.parse(fs.readFileSync(sectorJsonPath, "utf8"));
+        const sectorData = readJsonFile(sectorJsonPath);
         const starIds = new Set((sectorData.stars ?? []).map((st) => st.id));
         if (spec.sector.newStar) {
           const ns = spec.sector.newStar;

@@ -8,6 +8,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { findRepoRoot } from "./lib/catalogs.mjs";
+import { readJsonFile } from "./lib/manifest.mjs";
 import { validateBlueprint } from "./lib/schema.mjs";
 
 function parseArgs(argv) {
@@ -41,7 +42,7 @@ if (!fs.existsSync(absSpec)) {
   process.exit(1);
 }
 
-const raw = JSON.parse(fs.readFileSync(absSpec, "utf8"));
+const raw = readJsonFile(absSpec);
 const repoRoot = findRepoRoot(path.dirname(absSpec));
 const res = validateBlueprint(raw, {
   repoRoot,

@@ -32,10 +32,19 @@ export function getManifestPath(spec, repoRoot) {
   return path.join(repoRoot, "campaign-notes", "systems", `${spec.slug}.json`);
 }
 
+/**
+ * Reads and parses a JSON file, stripping a leading UTF-8 BOM if present
+ * (Windows PowerShell 5.1's `Set-Content -Encoding UTF8` writes a BOM).
+ */
+export function readJsonFile(filePath) {
+  const raw = fs.readFileSync(filePath, "utf8").replace(/^\uFEFF/, "");
+  return JSON.parse(raw);
+}
+
 export function readExistingManifest(manifestPath) {
   if (!fs.existsSync(manifestPath)) return null;
   try {
-    return JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+    return readJsonFile(manifestPath);
   } catch {
     return null;
   }

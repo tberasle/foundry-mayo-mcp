@@ -15,7 +15,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { getImageDimensions } from "../../dist/image-utils.js";
 import { findRepoRoot } from "./lib/catalogs.mjs";
-import { getOutputDir, toPosixPath } from "./lib/manifest.mjs";
+import { getOutputDir, readJsonFile, toPosixPath } from "./lib/manifest.mjs";
 import { collectSpecRefRegistry, renderRefsForMarkdown } from "./lib/refs.mjs";
 import { normalizeBlueprint, validateBlueprint } from "./lib/schema.mjs";
 
@@ -557,7 +557,7 @@ if (isMain) {
   }
   try {
     const absSpec = path.resolve(opts.specPath);
-    const raw = JSON.parse(fs.readFileSync(absSpec, "utf8"));
+    const raw = readJsonFile(absSpec);
     const repoRoot = findRepoRoot(path.dirname(absSpec));
     const result = buildReviewDocs(raw, {
       repoRoot,

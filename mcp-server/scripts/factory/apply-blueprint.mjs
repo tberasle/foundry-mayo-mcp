@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 import { markdownToFoundryHtml } from "../../dist/markdown.js";
 import { withFoundryClient } from "../foundry-client.mjs";
 import { findRepoRoot } from "./lib/catalogs.mjs";
-import { getManifestPath, toPosixPath, writeJsonAtomic, writeManifest } from "./lib/manifest.mjs";
+import { getManifestPath, readJsonFile, toPosixPath, writeJsonAtomic, writeManifest } from "./lib/manifest.mjs";
 import {
   createEmptyResolvedMap,
   extractRefs,
@@ -755,7 +755,7 @@ export async function compileBlueprint(rawSpec, client, opts = {}) {
       currentStep = "sector";
       const sectorDir = path.join(repoRoot, "campaign-notes", "sectors", spec.sector.sectorSlug);
       const sectorJsonPath = path.join(sectorDir, "sector.json");
-      const sectorData = JSON.parse(fs.readFileSync(sectorJsonPath, "utf8"));
+      const sectorData = readJsonFile(sectorJsonPath);
       const targetKey = spec.sector.sectorLink?.toSceneKey ?? spec.scenes[0].key;
       const primarySceneId = resolved.scene.get(targetKey).id;
 
@@ -966,7 +966,7 @@ if (isMain) {
     console.error(`Blueprint spec not found: "${absSpec}"`);
     process.exit(1);
   }
-  const raw = JSON.parse(fs.readFileSync(absSpec, "utf8"));
+  const raw = readJsonFile(absSpec);
   const repoRoot = findRepoRoot(path.dirname(absSpec));
 
   try {
