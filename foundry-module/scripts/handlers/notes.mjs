@@ -40,7 +40,9 @@ export const noteHandlers = {
     defaultIcon = "icons/svg/book.svg",
     defaultIconSize = 40,
     defaultFontSize = 36,
-    defaultGlobal = false
+    defaultGlobal = false,
+    batch,
+    source
   } = {}) => {
     if (!Array.isArray(notes) || notes.length === 0) {
       throw new Error("notes array must contain at least one landmark.");
@@ -63,7 +65,7 @@ export const noteHandlers = {
         journal = await JournalEntry.create({
           name: targetName,
           folder: folderId,
-          flags: mcpGeneratedFlags({ source: "map-notes" })
+          flags: mcpGeneratedFlags({ batch, source: source ?? "map-notes" })
         });
       }
     }
@@ -117,7 +119,7 @@ export const noteHandlers = {
         fontSize: item.fontSize ?? defaultFontSize,
         textColor: item.textColor || "#FFFFFF",
         global: item.global ?? defaultGlobal,
-        flags: mcpGeneratedFlags({ source: "map-note" })
+        flags: mcpGeneratedFlags({ batch, source: source ?? "map-note" })
       });
     }
 

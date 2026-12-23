@@ -71,7 +71,7 @@ export const journalHandlers = {
     return matches;
   },
 
-  "journals.create": async ({ name, folderPath, pages = [], ownership } = {}) => {
+  "journals.create": async ({ name, folderPath, pages = [], ownership, batch, source } = {}) => {
     if (!name) throw new Error("name is required");
     let folderId = null;
     if (folderPath) {
@@ -91,7 +91,7 @@ export const journalHandlers = {
       name,
       folder: folderId,
       pages: pageDocs,
-      flags: mcpGeneratedFlags({ source: "journal" }),
+      flags: mcpGeneratedFlags({ batch, source: source ?? "journal" }),
       ...(ownership ? { ownership } : {})
     });
 

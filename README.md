@@ -69,13 +69,32 @@ Then inside your world:
 | :--- | :--- |
 | **World & Recap** | `foundry_status`, `foundry_get_recap`, `foundry_get_session_log`, `foundry_list_changed`, `foundry_list_chat`, `foundry_send_chat`, `foundry_get_combat`, `foundry_manage_combat`, `foundry_roll_dice`, `foundry_list_generated`, `foundry_cleanup_generated` |
 | **Files & Folders** | `foundry_browse_files`, `foundry_create_directory`, `foundry_upload_file`, `foundry_list_folders`, `foundry_create_folder`, `foundry_move_document`, `foundry_delete_folder` |
-| **Scenes & Maps** | `foundry_create_scene_from_file`, `foundry_import_dd2vtt`, `foundry_list_scenes`, `foundry_get_scene`, `foundry_create_scene`, `foundry_update_scene`, `foundry_delete_scene`, `foundry_activate_scene`, `foundry_manage_walls_lights` |
+| **Scenes & Maps** | `foundry_create_scene_from_file`, `foundry_import_dd2vtt`, `foundry_list_scenes`, `foundry_get_scene`, `foundry_create_scene`, `foundry_update_scene`, `foundry_delete_scene`, `foundry_activate_scene`, `foundry_manage_walls_lights`, `foundry_manage_sounds` |
+| **Audio, Playlists & Tables** | `foundry_manage_playlists`, `foundry_manage_rolltables` |
+| **Ship Decks & Party Ship** | `foundry_configure_party_ship`, `foundry_setup_ship_deck` |
 | **Regions & Teleports** | `foundry_list_regions`, `foundry_create_region`, `foundry_delete_region`, `foundry_link_scenes` |
 | **Auto Map Notes** | `foundry_place_map_notes`, `foundry_list_map_notes`, `foundry_update_map_note`, `foundry_delete_map_note` |
 | **Journals** | `foundry_list_journals`, `foundry_get_journal`, `foundry_search_journals`, `foundry_create_journal`, `foundry_upsert_journal_page`, `foundry_delete_journal`, `foundry_show_journal` |
 | **Actors & Tokens** | `foundry_list_actors`, `foundry_get_actor`, `foundry_search_actors`, `foundry_create_actor`, `foundry_update_actor`, `foundry_delete_actor`, `foundry_manage_actor_items`, `foundry_list_tokens`, `foundry_place_tokens`, `foundry_move_token`, `foundry_update_token`, `foundry_delete_token` |
-| **Compendiums** | `foundry_list_compendiums`, `foundry_search_compendium`, `foundry_get_compendium_document`, `foundry_create_compendium`, `foundry_upsert_compendium_actor`, `foundry_delete_compendium_document`, `foundry_import_from_compendium` |
+| **Compendiums** | `foundry_list_compendiums`, `foundry_search_compendium`, `foundry_get_compendium_document`, `foundry_create_compendium`, `foundry_upsert_compendium_actor`, `foundry_upsert_compendium_item`, `foundry_delete_compendium_document`, `foundry_import_from_compendium` |
 | **Custom / Extensible** | `foundry_list_macros`, `foundry_run_macro`, `foundry_create_macro`, `foundry_execute_script` |
+
+### Campaign Content Factory (Local CLI Pipeline)
+Deterministic, campaign-agnostic Node CLI scripts under `mcp-server/scripts/` talk directly to the running bridge over its authenticated local `mcp-proxy` WebSocket (`~/.foundry-mayo-mcp/config.json`) so mechanical assembly runs with zero LLM tokens:
+
+| Script | Purpose |
+| :--- | :--- |
+| `mcp-server/scripts/foundry-client.mjs` | Shared WS proxy client + file upload helper (`--status` smoke check) |
+| `mcp-server/scripts/factory/validate-blueprint.mjs` | Pre-flight schema & convention linter (≤4-level folders, `0..1` coords, token spacing, zero-dark-pocket lights, presets, audio catalogs, `@REF`/`$ref`, link reachability, assets, `sector.json`) |
+| `mcp-server/scripts/factory/build-review.mjs` | Generates `README.md`, per-map `.md` pages, and staged `<artifactDir>/*_review.md` carousel |
+| `mcp-server/scripts/factory/apply-blueprint.mjs` | Compiles validated specs to Foundry (`--dry-run` or live) with automatic `@REF` → `@UUID` resolution, `batch` provenance, manifest sync, and optional sector tie-in |
+| `mcp-server/scripts/factory/collect-session.mjs` | One-shot post-session telemetry bundler (`world.status`, `world.session_log`, `world.list_changed`, `chat.list`, PC + Party Ship state, query CLI summaries, modified local files) |
+
+Run unit tests with:
+```powershell
+cd mcp-server
+npm.cmd test
+```
 
 ### Auto Map Note Placement Workflow
 1. Generate or pick a local map image on your PC.

@@ -49,7 +49,9 @@ export function registerNoteTools(server: McpServer, bridge: FoundryBridge) {
       defaultIconSize: z.number().int().optional().describe("Default pin icon size in px (default 40)"),
       defaultFontSize: z.number().int().optional().describe("Default pin label font size (default 36)"),
       defaultGlobal: z.boolean().optional().describe("Default global visibility (default false)"),
-      notes: z.array(noteLandmarkSchema).min(1).describe("Landmarks to label and pin onto the map")
+      notes: z.array(noteLandmarkSchema).min(1).describe("Landmarks to label and pin onto the map"),
+      batch: z.string().optional().describe("Optional MCP provenance batch tag"),
+      source: z.string().optional().describe("Optional MCP provenance source tag")
     },
     async ({ notes, ...rest }) => {
       const preparedNotes = notes.map((n) => ({

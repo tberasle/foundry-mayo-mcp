@@ -421,19 +421,23 @@ test("5. compileBlueprint dry-run plan, mock live execution order, @UUID wiring,
   assert.ok(actorCreate.params.compendiumItemUuids[0].startsWith("Compendium.world.darkmatter-generated-loot.Item."));
   assert.equal(actorCreate.params.batch, "system-test-reach");
 
-  // Ensure gmOnly: false sets ownership { default: 2 } while gmOnly: true omits ownership
+  // Ensure gmOnly: false sets ownership { default: 2 } while gmOnly: true omits ownership, and batch/source tags propagate
   const journalCalls = calls.filter((c) => c.action === "journals.create");
   assert.equal(journalCalls[0].params.ownership, undefined);
   assert.deepEqual(journalCalls[1].params.ownership, { default: 2 });
+  assert.equal(journalCalls[0].params.batch, "system-test-reach");
+  assert.equal(journalCalls[0].params.source, "create-star-system");
 
   // Ensure @REF[journal:handout] resolved in 2nd-pass journals.upsert_page
   const upsertPage = calls.find((c) => c.action === "journals.upsert_page");
   assert.ok(upsertPage);
   assert.match(upsertPage.params.contentHtml, /@UUID\[JournalEntry\.ID\d+\]\{Test Reach — Sensor Scan\}/);
 
-  // Ensure notes.place received HTML with resolved @UUID
+  // Ensure notes.place received HTML with resolved @UUID and batch/source provenance
   const deckNotesCall = calls.filter((c) => c.action === "notes.place")[1];
   assert.match(deckNotesCall.params.notes[1].contentHtml, /@UUID\[Compendium\.world\.darkmatter-generated-loot\.Item\./);
+  assert.equal(deckNotesCall.params.batch, "system-test-reach");
+  assert.equal(deckNotesCall.params.source, "create-star-system");
 
   // Ensure failure produces clean rollback hint
   const failingClient = {
@@ -519,13 +523,22 @@ test("7. collectSessionBundle filters PCs strictly and auto-selects player-owned
           return { count: 0, documents: [] };
         case "chat.list":
           return [];
-        case "actors.list":
-          return params?.folderPath
-            ? actorsList.filter((a) => String(a.folder ?? "").toLowerCase().includes(params.folderPath.toLowerCase()))
-            : actorsList;
+        case "actors.list": {
+          let list = actorsList;
+          if (params?.type) list = list.filter((a) => a.type === params.type);
+          if (params?.folderPath) {
+            const q = params.folderPath.toLowerCase();
+            list = list.filter((a) => String(a.folder ?? "").toLowerCase().includes(q));
+          }
+          return list;
+        }
+        case "actors.search": {
+          const q = String(params?.query ?? "").toLowerCase();
+          return actorsList.filter((a) => a.name.toLowerCase().includes(q));
+        }
         case "actors.get": {
           requestedActorIds.push(params.actorId);
-          const found = actorsList.find((a) => a.id === params.actorId);
+          const found = actorsList.find((a) => a.id === params.actorId || a.name === params.actorId);
           return { id: found.id, name: found.name, type: found.type, hp: { value: 10, max: 10 }, currency: { cr: 0 } };
         }
         default:
@@ -550,6 +563,21 @@ test("7. collectSessionBundle filters PCs strictly and auto-selects player-owned
   const resB = await collectSessionBundle(makeMockClient(fallbackActors), { repoRoot, outDir, pcFolder: "PCs" });
   assert.equal(resB.ok, true);
   assert.deepEqual(requestedActorIds.sort(), ["pc1", "ship3"]);
+
+  // Case C: nested pcFolder ("Campaign/PCs") matches leaf folder name "PCs" without matching "NPCs"
+  requestedActorIds.length = 0;
+  const nestedClient = {
+    async request(action, params) {
+      if (action === "actors.list" && params?.folderPath === "Campaign/PCs") {
+        // Simulate Foundry leaf-only folder names returned by BaseSystemAdapter.summarizeActor
+        return allActors.filter((a) => ["PCs", "NPCs"].includes(a.folder));
+      }
+      return makeMockClient(allActors).request(action, params);
+    }
+  };
+  const resC = await collectSessionBundle(nestedClient, { repoRoot, outDir, pcFolder: "Campaign/PCs" });
+  assert.equal(resC.ok, true);
+  assert.deepEqual(requestedActorIds.sort(), ["pc1", "ship1"]);
 });
 
 test("8. readJsonFile and manifest helpers handle UTF-8 BOM JSON cleanly", () => {

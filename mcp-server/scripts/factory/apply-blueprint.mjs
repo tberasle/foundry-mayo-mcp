@@ -547,7 +547,9 @@ export async function compileBlueprint(rawSpec, client, opts = {}) {
         name: j.name,
         folderPath: j.folderPath,
         pages: preparedPages,
-        ...(ownership ? { ownership } : {})
+        ...(ownership ? { ownership } : {}),
+        batch: spec.batch,
+        source: spec.source
       });
       const jid = res?.id ?? res?.journal?.id;
       if (!jid) throw new Error(`journals.create returned no id for "${j.name}".`);
@@ -651,7 +653,9 @@ export async function compileBlueprint(rawSpec, client, opts = {}) {
           journalFolderPath: s.notesJournalFolderPath,
           coordMode: "normalized",
           defaultGlobal: Boolean(s.notesDefaultGlobal),
-          notes: preparedNotes
+          notes: preparedNotes,
+          batch: spec.batch,
+          source: spec.source
         });
         meta.notes = noteRes?.createdCount ?? noteRes?.notes?.length ?? preparedNotes.length;
         const njId = noteRes?.journalId ?? noteRes?.journal?.id;

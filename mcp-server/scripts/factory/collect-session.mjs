@@ -224,7 +224,11 @@ export async function collectSessionBundle(client, opts = {}) {
   const sinceMs = Date.parse(sinceIso);
 
   // 2. Gather telemetry in parallel
-  const [world, sessionLog, changedDocs, chat, pcActorsRaw, allActorsRaw] = await Promise.all([
+  const shipQuery = opts.shipActor
+    ? client.request("actors.search", { query: opts.shipActor, limit: 20 })
+    : client.request("actors.list", { type: "mage-hand-press-dark-matter.ship", limit: 200 });
+
+  const [world, sessionLog, changedDocs, chat, pcActorsRaw, shipActorsRaw] = await Promise.all([
     client.request("world.status", { includeModules: false }),
     client.request("world.session_log", {
       operation: "get",
@@ -244,7 +248,7 @@ export async function collectSessionBundle(client, opts = {}) {
       contentMode: "text"
     }),
     client.request("actors.list", { folderPath: pcFolder }),
-    client.request("actors.list", { limit: 200 })
+    shipQuery
   ]);
 
   const logEvents = Array.isArray(sessionLog?.events)
@@ -254,25 +258,38 @@ export async function collectSessionBundle(client, opts = {}) {
       : [];
   const recap = logEvents.length === 0 ? await client.request("world.recap", { chatLimit: 50 }) : null;
 
-  // 3. Identify PCs + Party Ship (exact folder segment match so "PCs" never matches "NPCs")
+  // 3. Identify PCs + Party Ship (handles top-level & nested folders safely so "PCs" never matches "NPCs")
   const pcList = Array.isArray(pcActorsRaw) ? pcActorsRaw : (pcActorsRaw?.actors ?? []);
-  const allList = Array.isArray(allActorsRaw) ? allActorsRaw : (allActorsRaw?.actors ?? []);
-  const pcFolderLower = String(pcFolder).toLowerCase();
+  const shipList = Array.isArray(shipActorsRaw) ? shipActorsRaw : (shipActorsRaw?.actors ?? []);
+  const pcFolderLower = String(pcFolder).toLowerCase().replace(/\/+$/, "");
+  const pcFolderLeaf = pcFolderLower.split("/").filter(Boolean).pop() ?? pcFolderLower;
+  const isNestedPcFolder = pcFolderLower.includes("/");
   const isInPcFolder = (a) => {
     const f = String(a.folder ?? a.folderPath ?? "").toLowerCase();
-    return f === pcFolderLower || f.startsWith(`${pcFolderLower}/`);
+    if (!f) return false;
+    return (
+      f === pcFolderLower ||
+      f.startsWith(`${pcFolderLower}/`) ||
+      (isNestedPcFolder && f === pcFolderLeaf)
+    );
   };
   const targetMap = new Map();
   for (const a of pcList) {
     if (!a?.id) continue;
     if (isInPcFolder(a)) targetMap.set(a.id, a);
   }
+  const directActorRefs = [];
   if (opts.shipActor) {
     const q = String(opts.shipActor).toLowerCase();
-    const hit = allList.find((a) => a.id === opts.shipActor || a.name?.toLowerCase() === q);
-    if (hit) targetMap.set(hit.id, hit);
+    const hit = shipList.find((a) => a.id === opts.shipActor || a.name?.toLowerCase() === q);
+    if (hit) {
+      targetMap.set(hit.id, hit);
+    } else {
+      // Allow direct ID or exact-name lookup via actors.get if search didn't match (e.g. ID passed)
+      directActorRefs.push(opts.shipActor);
+    }
   } else {
-    const ships = allList.filter((a) => a?.id && a.type === "mage-hand-press-dark-matter.ship");
+    const ships = shipList.filter((a) => a?.id && a.type === "mage-hand-press-dark-matter.ship");
     const preferredShips = ships.filter(
       (a) =>
         isInPcFolder(a) ||
@@ -288,9 +305,10 @@ export async function collectSessionBundle(client, opts = {}) {
     }
   }
 
-  const partyStates = await Promise.all(
-    [...targetMap.keys()].map((actorId) => client.request("actors.get", { actorId, view: "state" }))
-  );
+  const partyStates = await Promise.all([
+    ...[...targetMap.keys()].map((actorId) => client.request("actors.get", { actorId, view: "state" })),
+    ...directActorRefs.map((actorId) => client.request("actors.get", { actorId, view: "state" }))
+  ]);
 
   // 4. Local query CLIs + modified campaign-notes scan (never reads session transcript)
   const notesDir = path.join(repoRoot, "campaign-notes");

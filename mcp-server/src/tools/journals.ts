@@ -49,7 +49,9 @@ export function registerJournalTools(server: McpServer, bridge: FoundryBridge) {
             caption: z.string().optional()
           })
         )
-        .optional()
+        .optional(),
+      batch: z.string().optional().describe("Optional MCP provenance batch tag"),
+      source: z.string().optional().describe("Optional MCP provenance source tag")
     },
     async ({ pages, ...rest }) => {
       const preparedPages = (pages ?? []).map((p) => ({
