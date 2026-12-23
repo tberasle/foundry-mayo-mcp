@@ -1,0 +1,495 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { jsonResult } from "../dist/tools/helpers.js";
+import {
+  collectChangedDocuments,
+  expandLightInputs,
+  expandWallInputs,
+  formatChatMessage,
+  formatCompendiumSummary,
+  formatDnd5eActorState,
+  formatDnd5eActorStatblock,
+  htmlToPlainText,
+  parseSinceMs,
+  resolveNotePreset,
+  stripFoundryBookkeeping
+} from "../../foundry-module/scripts/formatters.mjs";
+
+const savings = [];
+function recordSaving(label, beforeBytes, afterBytes) {
+  const pct = beforeBytes > 0 ? ((1 - afterBytes / beforeBytes) * 100).toFixed(1) : "0.0";
+  savings.push({ label, beforeBytes, afterBytes, pct: `${pct}%` });
+}
+
+test("1. Compact JSON preserves null, empty string, empty array, and exact values", () => {
+  const sample = {
+    id: "scn1",
+    name: "Ironjaw Outer Dock",
+    folder: null,
+    weather: "",
+    whisper: [],
+    nested: {
+      grid: { size: 100, type: 1, units: "ft", distance: 5 },
+      tokens: [
+        { id: "tok1", name: "Guard", x: 1200, y: 800, hidden: false },
+        { id: "tok2", name: "Captain Vex", x: 1500, y: 900, hidden: true }
+      ],
+      notes: [
+        { id: "n1", text: "Start Area", entryId: "j1", pageId: "p1", global: false },
+        { id: "n2", text: "Locked Vault", entryId: "j1", pageId: "p2", global: false }
+      ]
+    }
+  };
+  const pretty = JSON.stringify(sample, null, 2);
+  const res = jsonResult(sample);
+  const compact = res.content[0].text;
+
+  assert.equal(compact.includes("\n"), false);
+  assert.deepEqual(JSON.parse(compact), sample);
+  assert.equal(JSON.parse(compact).folder, null);
+  assert.equal(JSON.parse(compact).weather, "");
+  assert.deepEqual(JSON.parse(compact).whisper, []);
+
+  recordSaving("jsonResult (nested scene)", Buffer.byteLength(pretty), Buffer.byteLength(compact));
+});
+
+test("2. Chat formatting strips HTML losslessly (never truncates) and extracts structured roll metadata", () => {
+  const longWhisper =
+    "GM Whisper Note: Behind the rusted bulkhead panel on Deck 2, Vex hid the encrypted transponder keycard bearing Syndicate clearance gamma-seven, plus 420 credits in untraceable chits and a handwritten ledger naming Harbor Master Krane as the inside contact who sabotaged the orbital beacon three nights before the party arrived. Do not reveal the Krane connection unless a PC succeeds on a DC 16 Investigation or Data check on the terminal logs.";
+  assert.ok(longWhisper.length > 400);
+
+  const htmlCard = `
+    <div class="dnd5e2 chat-card item-card" data-actor-id="a1" data-item-id="i1">
+      <header class="card-header flexrow">
+        <img src="icons/weapons/guns/gun-topbarrel.webp" title="Heavy Ion Blaster" width="36" height="36" />
+        <h3 class="item-name">Heavy Ion Blaster</h3>
+      </header>
+      <div class="card-content">
+        <p style="color: #222;">Deals <strong>2d8 + 4</strong> lightning damage &amp; forces a <em>DC 14</em> CON save.</p>
+        <table><tr><td>Range</td><td>60/180 ft</td></tr></table>
+      </div>
+      <div class="dice-roll">
+        <div class="dice-result">
+          <div class="dice-formula">2d20kh + 7</div>
+          <div class="dice-tooltip"><div class="tooltip-part"><section class="tooltip-part"><div class="dice"><ol class="dice-rolls"><li class="roll die d20 discarded">9</li><li class="roll die d20 max">20</li></ol></div></section></div></div>
+          <h4 class="dice-total critical">27</h4>
+        </div>
+      </div>
+    </div>
+    <p>${longWhisper}</p>
+  `;
+
+  const ts = Date.parse("2026-12-20T02:15:30.000Z");
+  const msg = {
+    id: "msg1",
+    timestamp: ts,
+    speaker: { alias: "Kael" },
+    author: { name: "Player1" },
+    flavor: "Heavy Ion Blaster - Attack Roll",
+    content: htmlCard,
+    whisper: ["gmId1"],
+    rolls: [
+      {
+        formula: "2d20kh + 7",
+        total: 27,
+        isCritical: true,
+        isFumble: false,
+        options: { target: 16 },
+        dice: [{ faces: 20, results: [{ result: 9, active: false }, { result: 20, active: true }] }]
+      }
+    ],
+    flags: {
+      dnd5e: {
+        roll: { type: "attack", itemId: "i1", attackMode: "oneHanded" },
+        item: { id: "i1", type: "weapon", uuid: "Actor.a1.Item.i1" }
+      }
+    }
+  };
+
+  const before = JSON.stringify({
+    id: msg.id,
+    timestamp: msg.timestamp,
+    isoTime: new Date(msg.timestamp).toISOString(),
+    speaker: "Kael",
+    flavor: msg.flavor,
+    content: msg.content,
+    rolls: msg.rolls.map((r) => ({ formula: r.formula, total: r.total })),
+    isWhisper: true
+  });
+
+  const formatted = formatChatMessage(msg, {
+    contentMode: "text",
+    resolveUserName: (id) => (id === "gmId1" ? "Tim (GM)" : id)
+  });
+
+  // Ensure zero truncation and every key fact survives
+  assert.ok(formatted.content.includes("Heavy Ion Blaster"));
+  assert.ok(formatted.content.includes("2d8 + 4 lightning damage & forces a DC 14 CON save."));
+  assert.ok(formatted.content.includes("Range | 60/180 ft"));
+  assert.ok(formatted.content.includes(longWhisper));
+  assert.equal(formatted.content.includes("<div"), false);
+  assert.equal("timestamp" in formatted, false);
+  assert.equal(formatted.isoTime, "2026-12-20T02:15:30.000Z");
+  assert.deepEqual(formatted.whisperTo, ["Tim (GM)"]);
+  assert.equal(formatted.rolls[0].isCritical, true);
+  assert.equal(formatted.rolls[0].target, 16);
+  assert.deepEqual(formatted.rolls[0].dice, [{ faces: 20, results: [{ r: 9, dropped: true }, 20] }]);
+  assert.deepEqual(formatted.meta, {
+    type: "attack",
+    itemId: "i1",
+    attackMode: "oneHanded",
+    itemUuid: "Actor.a1.Item.i1",
+    itemType: "weapon"
+  });
+
+  // html escape hatch returns raw HTML
+  const htmlFormatted = formatChatMessage(msg, { contentMode: "html" });
+  assert.equal(htmlFormatted.content, htmlCard);
+
+  // parseSinceMs checks
+  assert.equal(parseSinceMs(undefined), null);
+  assert.equal(parseSinceMs(ts), ts);
+  assert.equal(parseSinceMs(String(ts)), ts);
+  assert.equal(parseSinceMs("2026-12-20T02:15:30.000Z"), ts);
+  assert.throws(() => parseSinceMs("not-a-date"));
+
+  // Check htmlToPlainText handles entities
+  assert.equal(htmlToPlainText("<p>A&nbsp;&amp;&nbsp;&#x27;B&#39;&lt;C&gt;</p>"), "A & 'B'<C>");
+
+  recordSaving("chat.list (rich roll card + whisper)", Buffer.byteLength(before), Buffer.byteLength(JSON.stringify(formatted)));
+});
+
+test("3. Actor state view (PC + Dark Matter ship) & statblock view", () => {
+  const pc = {
+    id: "pc1",
+    name: "Aria Vance",
+    type: "character",
+    statuses: new Set(["concentrating"]),
+    effects: [{ id: "ef1", name: "Shield Boost", disabled: false, statuses: new Set(["hasted"]) }],
+    system: {
+      abilities: {
+        str: { value: 10, mod: 0, proficient: 0 },
+        dex: { value: 18, mod: 4, proficient: 1 },
+        int: { value: 16, mod: 3, proficient: 1 }
+      },
+      skills: {
+        acr: { value: 0, total: 4 },
+        arc: { value: 0, total: 3 },
+        ath: { value: 0, total: 0 },
+        dat: { value: 2, total: 9 },
+        pil: { value: 1, total: 7 },
+        ste: { value: 1, total: 7 },
+        his: { value: 0, total: 3 },
+        ins: { value: 0, total: 1 },
+        inv: { value: 1, total: 6 },
+        med: { value: 0, total: 1 },
+        nat: { value: 0, total: 3 },
+        prc: { value: 1, total: 4 }
+      },
+      attributes: {
+        hp: { value: 31, max: 42, temp: 5, tempmax: 0 },
+        ac: { value: 16 },
+        death: { success: 1, failure: 0 },
+        exhaustion: 1,
+        inspiration: true,
+        movement: { walk: 30, fly: 0 },
+        senses: { darkvision: 60 },
+        spellcasting: "int"
+      },
+      details: {
+        level: 5,
+        xp: { value: 7800, max: 14000 },
+        biography: { value: "<p>Ex-Hegemony scout turning privateer.</p>" }
+      },
+      currency: { pp: 0, gp: 340, ep: 0, sp: 15, cp: 0 },
+      spells: {
+        spell1: { value: 2, max: 4, override: null },
+        spell2: { value: 1, max: 3, override: null },
+        spell3: { value: 0, max: 2, override: null },
+        spell4: { value: 0, max: 0, override: null },
+        pact: { value: 0, max: 0, level: 0 }
+      },
+      resources: {
+        primary: { label: "Surge Cells", value: 2, max: 3 },
+        secondary: { label: "", value: 0, max: 0 }
+      },
+      traits: { size: "med", di: { value: [] }, dr: { value: ["lightning"] }, languages: { value: ["common", "vect"] } }
+    },
+    items: [
+      { id: "it1", name: "Pulse Carbine", type: "weapon", system: { quantity: 1, equipped: true, uses: { value: 4, max: 6, spent: 2 }, damage: { base: { number: 2, denomination: 6, bonus: "4" } } } },
+      { id: "it2", name: "Med-Stim", type: "consumable", system: { quantity: 3, uses: { max: 1, spent: 0 }, price: { value: 50, denomination: "gp" } } },
+      { id: "it3", name: "Holo-Cloak", type: "equipment", system: { quantity: 1, equipped: true, attuned: true } },
+      { id: "it4", name: "Phase Step", type: "spell", system: { preparation: { mode: "prepared", prepared: true } } },
+      { id: "it5", name: "Encrypted Chip", type: "loot", system: { quantity: 2, price: { value: 250, denomination: "gp" } } },
+      { id: "it6", name: "Datajack", type: "tool", system: { quantity: 1, equipped: false, attunement: 2 } }
+    ]
+  };
+
+  const state = formatDnd5eActorState(pc);
+  assert.deepEqual(state.hp, { value: 31, max: 42, temp: 5, tempmax: 0 });
+  assert.deepEqual(state.death, { success: 1, failure: 0 });
+  assert.equal(state.exhaustion, 1);
+  assert.equal(state.inspiration, true);
+  assert.deepEqual(state.currency, { pp: 0, gp: 340, ep: 0, sp: 15, cp: 0 });
+  assert.deepEqual(Object.keys(state.spells), ["spell1", "spell2", "spell3"]);
+  assert.deepEqual(state.resources, { primary: { label: "Surge Cells", value: 2, max: 3 } });
+  assert.deepEqual(state.statuses, ["concentrating"]);
+  assert.equal(state.items.length, 6);
+  assert.deepEqual(state.items[0].uses, { max: 6, value: 4, spent: 2 });
+  assert.equal(state.items[1].quantity, 3);
+  assert.equal(state.items[2].attuned, true);
+  assert.deepEqual(state.items[3].prepared, { mode: "prepared", prepared: true });
+  assert.equal(state.items[5].attuned, true);
+  assert.equal("systemExtra" in state, false);
+
+  const statblock = formatDnd5eActorStatblock(pc);
+  assert.deepEqual(Object.keys(statblock.proficientSkills), ["dat", "pil", "ste", "inv", "prc"]);
+  assert.equal(statblock.biography, "Ex-Hegemony scout turning privateer.");
+  assert.equal(statblock.items[0].damage, "2d6+4");
+
+  const fullDumpBytes = Buffer.byteLength(JSON.stringify(pc.system));
+  const stateBytes = Buffer.byteLength(JSON.stringify(state));
+  const statblockBytes = Buffer.byteLength(JSON.stringify(statblock));
+  recordSaving("actor state view vs raw system (+adds item details)", fullDumpBytes, stateBytes);
+  recordSaving("actor statblock view vs raw system", fullDumpBytes, statblockBytes);
+
+  // Dark Matter ship safeguard: non-character/npc retains custom ship systemExtra
+  const ship = {
+    id: "ship1",
+    name: "Starling Cutter",
+    type: "mage-hand-press-dark-matter.ship",
+    _stats: { modifiedTime: 100 },
+    system: {
+      attributes: { hp: { value: 180, max: 200 }, ac: { value: 14 } },
+      shields: { value: 40, max: 60 },
+      megahp: true,
+      fuel: 8,
+      cargo: { used: 12, max: 25 }
+    },
+    items: [{ id: "w1", name: "Twin Railgun", type: "weapon", system: { quantity: 1 } }],
+    effects: []
+  };
+  const shipState = formatDnd5eActorState(ship);
+  assert.equal(shipState.systemExtra.shields.value, 40);
+  assert.equal(shipState.systemExtra.megahp, true);
+  assert.equal(shipState.systemExtra.cargo.max, 25);
+});
+
+test("4. Compendium stripFoundryBookkeeping and formatCompendiumSummary", () => {
+  const monsterDoc = {
+    _id: "m1",
+    name: "Vect Swarmer",
+    type: "npc",
+    img: "tokens/vect.png",
+    sort: 100000,
+    ownership: { default: 0, gm1: 3 },
+    _stats: { coreVersion: "14", systemId: "dnd5e", modifiedTime: 1234567890, lastModifiedBy: "gm1" },
+    flags: { "foundry-mayo-mcp": { generated: true, batch: "dm-v1" }, "custom-mod": { tier: 2 } },
+    prototypeToken: { name: "Vect Swarmer", texture: { src: "tokens/vect.png" } },
+    system: {
+      abilities: { str: { value: 12, mod: 1, proficient: 0 }, dex: { value: 16, mod: 3, proficient: 1 } },
+      skills: { ste: { value: 1, total: 5 }, arc: { value: 0, total: 0 }, his: { value: 0, total: 0 } },
+      attributes: { hp: { value: 38, max: 38, formula: "7d8+7" }, ac: { value: 14 }, movement: { walk: 30, climb: 30 }, senses: { darkvision: 60 } },
+      details: { cr: 2, type: { value: "construct", subtype: "vect" }, alignment: "neutral", biography: { value: "<p>Hive recon unit with <strong>pulse fangs</strong>.</p>" } },
+      traits: { size: "med", di: { value: ["poison"] }, languages: { value: ["vect"] } }
+    },
+    items: [
+      {
+        _id: "wi1",
+        name: "Pulse Fangs",
+        type: "weapon",
+        sort: 100,
+        ownership: { default: 0 },
+        _stats: { modifiedTime: 999 },
+        flags: { keepMe: true },
+        system: {
+          description: { value: "<p>Melee electric bite.</p>" },
+          damage: { base: { number: 2, denomination: 6, bonus: "3" } },
+          activities: { act1: { type: "attack", name: "Bite", damage: { parts: [{ formula: "2d6+3" }] } } }
+        }
+      }
+    ],
+    effects: [{ _id: "e1", name: "Overclocked", disabled: false, sort: 0, _stats: { modifiedTime: 111 }, ownership: { default: 0 } }]
+  };
+
+  const fullCleaned = stripFoundryBookkeeping(monsterDoc);
+  assert.equal("_stats" in fullCleaned, false);
+  assert.equal("ownership" in fullCleaned, false);
+  assert.equal("sort" in fullCleaned, false);
+  assert.equal("_stats" in fullCleaned.items[0], false);
+  assert.equal("ownership" in fullCleaned.items[0], false);
+  assert.equal("sort" in fullCleaned.items[0], false);
+  assert.equal("_stats" in fullCleaned.effects[0], false);
+  // All game data & flags preserved
+  assert.deepEqual(fullCleaned.flags, monsterDoc.flags);
+  assert.deepEqual(fullCleaned.system, monsterDoc.system);
+  assert.deepEqual(fullCleaned.prototypeToken, monsterDoc.prototypeToken);
+  assert.deepEqual(fullCleaned.items[0].flags, { keepMe: true });
+  assert.deepEqual(fullCleaned.items[0].system.activities, monsterDoc.items[0].system.activities);
+
+  const summary = formatCompendiumSummary(monsterDoc, {
+    documentName: "Actor",
+    uuid: "Compendium.world.darkmatter-generated.Actor.m1",
+    id: "m1",
+    name: "Vect Swarmer",
+    packId: "world.darkmatter-generated",
+    folder: "Missing Monsters"
+  });
+  assert.equal(summary.view, "summary");
+  assert.equal(summary.statblock.cr, 2);
+  assert.equal(summary.statblock.ac, 14);
+  assert.equal(summary.statblock.items[0].name, "Pulse Fangs");
+  assert.equal(summary.statblock.items[0].damage, "2d6+3");
+  assert.equal(summary.statblock.biography, "Hive recon unit with pulse fangs.");
+
+  recordSaving(
+    "compendium get (full vs summary)",
+    Buffer.byteLength(JSON.stringify(monsterDoc)),
+    Buffer.byteLength(JSON.stringify(summary))
+  );
+});
+
+test("5. collectChangedDocuments detects embedded JournalEntryPage and Actor Item edits", () => {
+  const sinceMs = Date.parse("2026-12-18T00:00:00.000Z");
+  const oldTime = Date.parse("2026-12-10T00:00:00.000Z");
+  const newPageTime = Date.parse("2026-12-20T18:00:00.000Z");
+  const newItemTime = Date.parse("2026-12-21T09:00:00.000Z");
+
+  const result = collectChangedDocuments({
+    sinceMs,
+    collections: {
+      JournalEntry: () => [
+        {
+          id: "j1",
+          uuid: "JournalEntry.j1",
+          name: "Player Backgrounds (GM)",
+          folder: { name: "Player Backgrounds (GM)" },
+          _stats: { modifiedTime: oldTime, lastModifiedBy: "u1" },
+          pages: [
+            { id: "p1", name: "Kael Backstory", _stats: { modifiedTime: oldTime } },
+            { id: "p2", name: "Aria Backstory", _stats: { modifiedTime: newPageTime, lastModifiedBy: "u1" } }
+          ]
+        },
+        {
+          id: "j2",
+          uuid: "JournalEntry.j2",
+          name: "Old Lore",
+          folder: null,
+          _stats: { modifiedTime: oldTime },
+          pages: [{ id: "p3", name: "Page 1", _stats: { modifiedTime: oldTime } }]
+        }
+      ],
+      Actor: () => [
+        {
+          id: "a1",
+          uuid: "Actor.a1",
+          name: "Aria Vance",
+          folder: { name: "PCs" },
+          _stats: { modifiedTime: oldTime },
+          items: [
+            { id: "i1", name: "Old Pistol", type: "weapon", _stats: { modifiedTime: oldTime } },
+            { id: "i2", name: "Syndicate Keycard", type: "loot", _stats: { modifiedTime: newItemTime, lastModifiedBy: "u1" } }
+          ]
+        }
+      ],
+      Scene: () => []
+    },
+    resolveUserName: (id) => (id === "u1" ? "Tim (GM)" : id)
+  });
+
+  assert.equal(result.count, 2);
+  assert.equal(result.totalMatched, 2);
+  assert.equal(result.truncated, false);
+  // Newest first: Actor a1 (Dec 21) then JournalEntry j1 (Dec 20)
+  assert.equal(result.documents[0].id, "a1");
+  assert.deepEqual(result.documents[0].changedItems.map((i) => i.name), ["Syndicate Keycard"]);
+  assert.equal(result.documents[0].modifiedBy, "Tim (GM)");
+  assert.equal(result.documents[1].id, "j1");
+  assert.deepEqual(result.documents[1].changedPages.map((p) => p.name), ["Aria Backstory"]);
+});
+
+test("6. Polyline walls (watertight), light presets, note presets, and legacy compatibility", () => {
+  const resolvePoint = ({ x, y, coordMode }) => {
+    if (coordMode === "normalized") return { x: Math.round(x * 1000), y: Math.round(y * 1000) };
+    return { x: Math.round(x), y: Math.round(y) };
+  };
+
+  const legacyWalls = [
+    { coordMode: "normalized", x1: 0.1, y1: 0.1, x2: 0.5, y2: 0.1, door: 0, ds: 0, move: 20, sight: 20, light: 20, sound: 20 },
+    { coordMode: "normalized", x1: 0.5, y1: 0.1, x2: 0.5, y2: 0.5, door: 0, ds: 0, move: 20, sight: 20, light: 20, sound: 20 },
+    { coordMode: "normalized", x1: 0.5, y1: 0.5, x2: 0.1, y2: 0.5, door: 0, ds: 0, move: 20, sight: 20, light: 20, sound: 20 },
+    { coordMode: "normalized", x1: 0.1, y1: 0.5, x2: 0.1, y2: 0.1, door: 0, ds: 0, move: 20, sight: 20, light: 20, sound: 20 }
+  ];
+  const polylineInput = [
+    { type: "wall", closed: true, points: [[0.1, 0.1], [0.5, 0.1], [0.5, 0.5], [0.1, 0.5]] }
+  ];
+
+  const expandedPoly = expandWallInputs({ polylines: polylineInput, defaultCoordMode: "normalized", resolvePoint });
+  const expandedLegacy = expandWallInputs({ walls: legacyWalls, defaultCoordMode: "normalized", resolvePoint });
+
+  assert.equal(expandedPoly.length, 4);
+  assert.deepEqual(expandedPoly, expandedLegacy);
+  // Watertight corner check
+  assert.equal(expandedPoly[0].c[2], expandedPoly[1].c[0]);
+  assert.equal(expandedPoly[0].c[3], expandedPoly[1].c[1]);
+  assert.equal(expandedPoly[3].c[2], expandedPoly[0].c[0]);
+  assert.equal(expandedPoly[3].c[3], expandedPoly[0].c[1]);
+
+  // Preset types + override
+  const mixed = expandWallInputs({
+    polylines: [
+      { type: "door", points: [[0.2, 0.1], [0.3, 0.1]] },
+      { type: "locked-door", points: [[0.4, 0.1], [0.45, 0.1]] },
+      { type: "window", points: [[0.5, 0.2], [0.5, 0.3]] },
+      { type: "terrain-canopy", points: [[0.6, 0.6], [0.7, 0.65]], sight: 20 }
+    ],
+    resolvePoint
+  });
+  assert.equal(mixed[0].door, 1);
+  assert.equal(mixed[1].ds, 2);
+  assert.equal(mixed[2].sight, 0);
+  assert.equal(mixed[2].move, 20);
+  assert.equal(mixed[3].move, 0);
+  assert.equal(mixed[3].sight, 20); // explicit override
+
+  assert.throws(() => expandWallInputs({ polylines: [{ type: "laser", points: [[0, 0], [1, 1]] }], resolvePoint }));
+
+  // Light presets + override
+  const lights = expandLightInputs({
+    lights: [
+      { preset: "beacon-cyan", x: 0.5, y: 0.5 },
+      { preset: "campfire", x: 0.2, y: 0.8, bright: 20 }
+    ],
+    resolvePoint
+  });
+  assert.deepEqual(lights[0], { x: 500, y: 500, config: { dim: 50, bright: 25, color: "#38bdf8", alpha: 0.45 } });
+  assert.equal(lights[1].config.bright, 20);
+  assert.equal(lights[1].config.color, "#fb923c");
+  assert.throws(() => expandLightInputs({ lights: [{ preset: "sun", x: 0, y: 0 }], resolvePoint }));
+
+  // Note presets + override
+  assert.deepEqual(resolveNotePreset({ preset: "loot" }), {
+    icon: "icons/svg/chest.svg",
+    iconTint: "#facc15",
+    iconSize: 38
+  });
+  assert.deepEqual(resolveNotePreset({ preset: "start", iconSize: 52 }), {
+    icon: "icons/svg/up.svg",
+    iconTint: "#22c55e",
+    iconSize: 52
+  });
+  assert.throws(() => resolveNotePreset({ preset: "bogus" }));
+
+  recordSaving(
+    "walls payload (4-wall room: legacy vs polyline)",
+    Buffer.byteLength(JSON.stringify(legacyWalls)),
+    Buffer.byteLength(JSON.stringify(polylineInput))
+  );
+});
+
+test.after(() => {
+  console.log("\n=== Pass 1 Measured Byte Savings ===");
+  for (const s of savings) {
+    console.log(`- ${s.label}: ${s.beforeBytes}B -> ${s.afterBytes}B (${s.pct} reduction)`);
+  }
+});

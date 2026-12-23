@@ -188,15 +188,45 @@ export function registerSceneTools(server: McpServer, bridge: FoundryBridge, def
 
   server.tool(
     "foundry_manage_walls_lights",
-    "List, add, update doors, or delete walls and ambient lights on a scene.",
+    "List, add (segments, compact watertight polylines, or preset lights), update doors, or delete walls and ambient lights on a scene.",
     {
       sceneId: z.string().optional(),
       operation: z.enum(["list", "addWalls", "addLights", "setDoorState", "deleteWalls", "deleteLights"]),
+      coordMode: z
+        .enum(["normalized", "grid", "pixel"])
+        .optional()
+        .describe("Default coordinate mode for walls, polylines, and lights (default 'normalized')"),
       walls: z.array(z.record(z.unknown())).optional(),
-      lights: z.array(z.record(z.unknown())).optional(),
+      polylines: z
+        .array(
+          z.object({
+            type: z
+              .enum(["wall", "door", "locked-door", "secret-door", "window", "terrain-canopy", "terrain-cliff"])
+              .optional(),
+            points: z.array(z.array(z.number())).min(2),
+            closed: z.boolean().optional(),
+            coordMode: z.enum(["normalized", "grid", "pixel"]).optional(),
+            door: z.number().int().min(0).max(2).optional(),
+            ds: z.number().int().min(0).max(2).optional(),
+            move: z.number().int().optional(),
+            sight: z.number().int().optional(),
+            light: z.number().int().optional(),
+            sound: z.number().int().optional()
+          })
+        )
+        .optional()
+        .describe("Compact polyline walls/doors/windows/terrain; consecutive [x,y] pairs expand to watertight wall segments"),
+      lights: z
+        .array(z.record(z.unknown()))
+        .optional()
+        .describe("Lights array; each entry may include optional preset ('beacon-cyan' | 'beacon-amber' | 'streetlamp' | 'ceiling' | 'console-cyan' | 'console-magenta' | 'biolum-green' | 'biolum-violet' | 'campfire') with explicit field overrides"),
       wallId: z.string().optional(),
       doorState: z.number().int().min(0).max(2).optional().describe("0=closed, 1=open, 2=locked"),
-      ids: z.array(z.string()).optional()
+      ids: z.array(z.string()).optional(),
+      returnIds: z
+        .boolean()
+        .optional()
+        .describe("Return full createdIds array for addWalls/addLights (default false; doorIds are always returned when doors are created)")
     },
     async (params) => jsonResult(await bridge.request("scenes.walls_lights", params))
   );

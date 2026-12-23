@@ -25,8 +25,9 @@ export class BaseSystemAdapter {
     };
   }
 
-  detailActor(actor) {
+  detailActor(actor, { view: _view = "full" } = {}) {
     return {
+      view: "full",
       ...this.summarizeActor(actor),
       system: actor.system ? foundry.utils.deepClone(actor.system) : {},
       items: actor.items.map((item) => ({

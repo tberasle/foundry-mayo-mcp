@@ -139,9 +139,13 @@ export function registerActorTools(server: McpServer, bridge: FoundryBridge, def
 
   server.tool(
     "foundry_get_actor",
-    "Get full details of an Actor including system stats, items, and active effects.",
+    "Get details of an Actor (full document, post-session PC/ship state, or compact NPC statblock).",
     {
-      actorId: z.string().describe("Actor ID or exact name")
+      actorId: z.string().describe("Actor ID or exact name"),
+      view: z
+        .enum(["full", "state", "statblock"])
+        .optional()
+        .describe("Detail level: 'full' (default), 'state' (post-session PC/ship HP, conditions, currency, spell slots, resources, and all items with qty/uses/equipped/attuned), or 'statblock' (compact NPC combat summary)")
     },
     async (params) => jsonResult(await bridge.request("actors.get", params))
   );
@@ -174,7 +178,9 @@ export function registerActorTools(server: McpServer, bridge: FoundryBridge, def
       prototypeToken: z.record(z.unknown()).optional(),
       actions: z.array(dnd5eActionSchema).optional().describe("Friendly dnd5e v5 actions, attacks, saves, reactions, and traits"),
       compendiumItemUuids: z.array(z.string()).optional().describe("Compendium Item/Spell UUIDs to embed on the actor"),
-      items: z.array(z.record(z.unknown())).optional().describe("Optional raw embedded Item documents to create on the actor")
+      items: z.array(z.record(z.unknown())).optional().describe("Optional raw embedded Item documents to create on the actor"),
+      batch: z.string().optional().describe("Optional MCP provenance batch tag"),
+      source: z.string().optional().describe("Optional MCP provenance source tag")
     },
     async ({ portraitLocalFilePath, shorthand, actions, ...rest }) => {
       let imgPath = rest.img;

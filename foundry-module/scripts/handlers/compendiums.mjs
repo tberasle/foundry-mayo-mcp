@@ -1,5 +1,10 @@
 import { getSystemAdapter } from "../adapters/index.mjs";
 import { mcpGeneratedFlags, normalizeDataPath, resolveOrCreateFolder } from "../utils.mjs";
+import {
+  formatCompendiumSummary,
+  getByPath,
+  stripFoundryBookkeeping
+} from "../formatters.mjs";
 
 function getCompendiumCollectionClass() {
   return foundry?.documents?.collections?.CompendiumCollection ?? globalThis.CompendiumCollection;
@@ -67,19 +72,20 @@ export const compendiumHandlers = {
     }));
   },
 
-  "compendiums.search": async ({ query, packId, type, limit = 50 } = {}) => {
+  "compendiums.search": async ({ query, packId, type, limit = 50, fields } = {}) => {
     const q = String(query ?? "").toLowerCase();
     let packs = packId ? [resolvePack(packId)] : game.packs.contents;
     if (type) {
       packs = packs.filter((p) => p.documentName === type);
     }
+    const extraFields = Array.isArray(fields) ? fields.filter(Boolean) : [];
 
     const results = [];
     for (const pack of packs) {
-      const index = await pack.getIndex();
+      const index = await pack.getIndex(extraFields.length > 0 ? { fields: extraFields } : undefined);
       for (const entry of index.contents) {
         if (!q || entry.name.toLowerCase().includes(q)) {
-          results.push({
+          const row = {
             uuid: entry.uuid ?? `Compendium.${pack.collection}.${pack.documentName}.${entry._id}`,
             id: entry._id,
             name: entry.name,
@@ -87,7 +93,26 @@ export const compendiumHandlers = {
             img: entry.img ?? null,
             packId: pack.collection,
             packLabel: pack.metadata.label
-          });
+          };
+          if (extraFields.length > 0) {
+            const fieldValues = {};
+            for (const f of extraFields) {
+              if (f === "folder") {
+                const rawFolder = entry.folder;
+                fieldValues.folder =
+                  typeof rawFolder === "string"
+                    ? pack.folders?.get(rawFolder)?.name ?? rawFolder
+                    : rawFolder?.name ?? null;
+              } else {
+                const val = getByPath(entry, f);
+                if (val !== undefined) fieldValues[f] = val;
+              }
+            }
+            if (Object.keys(fieldValues).length > 0) {
+              row.fields = fieldValues;
+            }
+          }
+          results.push(row);
           if (results.length >= limit) return results;
         }
       }
@@ -95,7 +120,7 @@ export const compendiumHandlers = {
     return results;
   },
 
-  "compendiums.get": async ({ uuid, packId, documentId, includeItems = true } = {}) => {
+  "compendiums.get": async ({ uuid, packId, documentId, includeItems = true, view = "full" } = {}) => {
     let doc = null;
     if (uuid) {
       doc = await fromUuid(uuid);
@@ -106,16 +131,28 @@ export const compendiumHandlers = {
     if (!doc) throw new Error(`Compendium document not found: "${uuid ?? `${packId}/${documentId}`}"`);
 
     const obj = doc.toObject();
+    if (view === "summary") {
+      return formatCompendiumSummary(obj, {
+        documentName: doc.documentName,
+        uuid: doc.uuid,
+        id: doc.id,
+        name: doc.name,
+        packId: doc.pack ?? null,
+        folder: doc.folder?.name ?? null
+      });
+    }
+
     if (!includeItems && Array.isArray(obj.items)) {
       obj.items = obj.items.map((i) => ({ _id: i._id, name: i.name, type: i.type, img: i.img }));
     }
     return {
+      view: "full",
       uuid: doc.uuid,
       id: doc.id,
       name: doc.name,
       documentName: doc.documentName,
       packId: doc.pack ?? null,
-      data: obj
+      data: stripFoundryBookkeeping(obj)
     };
   },
 

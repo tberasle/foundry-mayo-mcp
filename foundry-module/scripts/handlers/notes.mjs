@@ -1,4 +1,5 @@
 import { mcpGeneratedFlags, resolveOrCreateFolder, resolveScene, resolveSceneCoordinates } from "../utils.mjs";
+import { resolveNotePreset } from "../formatters.mjs";
 
 export const noteHandlers = {
   "notes.list": async ({ sceneId } = {}) => {
@@ -100,6 +101,8 @@ export const noteHandlers = {
         relativeToImage: item.relativeToImage ?? true
       });
 
+      const { icon, iconTint, iconSize } = resolveNotePreset(item, { defaultIcon, defaultIconSize });
+
       noteDocs.push({
         entryId,
         pageId,
@@ -107,10 +110,10 @@ export const noteHandlers = {
         y: pos.y,
         text: item.label ?? "",
         texture: {
-          src: item.icon || defaultIcon,
-          tint: item.iconTint || "#ffffff"
+          src: icon,
+          tint: iconTint
         },
-        iconSize: item.iconSize ?? defaultIconSize,
+        iconSize,
         fontSize: item.fontSize ?? defaultFontSize,
         textColor: item.textColor || "#FFFFFF",
         global: item.global ?? defaultGlobal,

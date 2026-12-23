@@ -13,6 +13,10 @@ const noteLandmarkSchema = z.object({
   x: z.number().describe("X coordinate (0.0..1.0 in normalized mode, column in grid mode, or pixels in pixel mode)"),
   y: z.number().describe("Y coordinate (0.0..1.0 in normalized mode, row in grid mode, or pixels in pixel mode)"),
   coordMode: z.enum(["normalized", "grid", "pixel"]).optional().describe("Override coordinate mode for this pin"),
+  preset: z
+    .enum(["start", "area", "loot", "hazard", "encounter", "secret"])
+    .optional()
+    .describe("GM 6-icon taxonomy preset (sets icon, iconTint, iconSize; explicit fields override)"),
   icon: z
     .string()
     .optional()

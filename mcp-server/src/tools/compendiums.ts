@@ -22,19 +22,27 @@ export function registerCompendiumTools(server: McpServer, bridge: FoundryBridge
       query: z.string().optional().describe("Name substring to search for"),
       packId: z.string().optional().describe("Specific compendium collection ID (e.g., 'mage-hand-press-dark-matter.monsters')"),
       type: z.enum(["Actor", "Item", "JournalEntry", "Scene", "RollTable", "Macro"]).optional(),
-      limit: z.number().int().min(1).max(500).optional()
+      limit: z.number().int().min(1).max(500).optional(),
+      fields: z
+        .array(z.string())
+        .optional()
+        .describe("Optional extra index fields to include (e.g., ['system.details.cr', 'folder'])")
     },
     async (params) => jsonResult(await bridge.request("compendiums.search", params))
   );
 
   server.tool(
     "foundry_get_compendium_document",
-    "Inspect a full Compendium document (Actor, Item, Spell, etc.) without importing it into the world.",
+    "Inspect a Compendium document (Actor, Item, Spell, etc.) without importing it into the world.",
     {
       uuid: z.string().optional().describe("Compendium UUID returned by foundry_search_compendium"),
       packId: z.string().optional(),
       documentId: z.string().optional(),
-      includeItems: z.boolean().optional().describe("Include full embedded Item objects (default true)")
+      includeItems: z.boolean().optional().describe("Include full embedded Item objects (default true)"),
+      view: z
+        .enum(["full", "summary"])
+        .optional()
+        .describe("Detail level: 'full' (default, complete document minus internal _stats/ownership/sort) or 'summary' (compact labeled statblock/item digest)")
     },
     async (params) => jsonResult(await bridge.request("compendiums.get", params))
   );

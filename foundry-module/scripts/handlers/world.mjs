@@ -1,6 +1,11 @@
 import { getSystemAdapter } from "../adapters/index.mjs";
 import { getFolderPath, MODULE_ID } from "../utils.mjs";
 import {
+  collectChangedDocuments,
+  formatChatMessage,
+  parseSinceMs
+} from "../formatters.mjs";
+import {
   clearSessionLog,
   flushSessionLogNow,
   getSessionLogEntries,
@@ -8,7 +13,7 @@ import {
 } from "../session-logger.mjs";
 
 export const worldHandlers = {
-  "world.status": async () => {
+  "world.status": async ({ includeModules = false } = {}) => {
     const adapter = getSystemAdapter();
     const activeScene = game.scenes.active;
     const viewedScene = canvas?.scene ?? game.scenes.viewed;
@@ -55,7 +60,8 @@ export const worldHandlers = {
         defaultUploadRoot: game.settings.get(MODULE_ID, "defaultUploadRoot"),
         allowScriptExecution: game.settings.get(MODULE_ID, "allowScriptExecution")
       },
-      activeModules
+      activeModuleCount: activeModules.length,
+      ...(includeModules ? { activeModules } : {})
     };
   },
 
@@ -148,26 +154,47 @@ export const worldHandlers = {
     };
   },
 
-  "chat.list": async ({ limit = 30, speaker, includeWhispers = true } = {}) => {
+  "chat.list": async ({ limit = 30, speaker, includeWhispers = true, since, contentMode = "text" } = {}) => {
     let msgs = game.messages.contents;
     if (!includeWhispers) {
       msgs = msgs.filter((m) => !m.whisper?.length);
+    }
+    const sinceMs = parseSinceMs(since);
+    if (sinceMs !== null) {
+      msgs = msgs.filter((m) => Number(m.timestamp ?? 0) >= sinceMs);
     }
     if (speaker) {
       const q = String(speaker).toLowerCase();
       msgs = msgs.filter((m) => (m.speaker?.alias || m.author?.name || "").toLowerCase().includes(q));
     }
     const slice = msgs.slice(-Math.min(Math.max(Number(limit) || 30, 1), 200));
-    return slice.map((m) => ({
-      id: m.id,
-      timestamp: m.timestamp,
-      isoTime: new Date(m.timestamp).toISOString(),
-      speaker: m.speaker?.alias || m.author?.name || "Unknown",
-      flavor: m.flavor || "",
-      content: m.content || "",
-      rolls: (m.rolls ?? []).map((r) => ({ formula: r.formula, total: r.total })),
-      isWhisper: (m.whisper?.length ?? 0) > 0
-    }));
+    const resolveUserName = (id) => game.users.get(id)?.name ?? id;
+    return slice.map((m) => formatChatMessage(m, { contentMode, resolveUserName }));
+  },
+
+  "world.list_changed": async ({ since, types, includePages = true, limit = 200 } = {}) => {
+    const sinceMs = parseSinceMs(since);
+    if (sinceMs === null) {
+      throw new Error("since is required (ISO-8601 string or epoch ms).");
+    }
+    return collectChangedDocuments({
+      collections: {
+        Scene: () => game.scenes.contents,
+        Actor: () => game.actors.contents,
+        Item: () => game.items.contents,
+        JournalEntry: () => game.journal.contents,
+        RollTable: () => game.tables.contents,
+        Playlist: () => game.playlists.contents,
+        Macro: () => game.macros.contents,
+        Folder: () => game.folders.contents
+      },
+      sinceMs,
+      types,
+      includePages,
+      limit,
+      getFolderPath,
+      resolveUserName: (id) => game.users.get(id)?.name ?? id
+    });
   },
 
   "chat.send": async ({ content, alias, flavor, whisperToGM = false } = {}) => {

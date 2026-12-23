@@ -1,4 +1,5 @@
 import { BaseSystemAdapter } from "./base.mjs";
+import { formatDnd5eActorState, formatDnd5eActorStatblock } from "../formatters.mjs";
 
 const SKILL_ALIASES = {
   acrobatics: "acr",
@@ -188,6 +189,24 @@ export class Dnd5eSystemAdapter extends BaseSystemAdapter {
       level: sys.details?.level ?? null,
       creatureType: sys.details?.type?.value ?? null
     };
+  }
+
+  detailActor(actor, { view = "full" } = {}) {
+    if (view === "state") {
+      return {
+        view: "state",
+        ...this.summarizeActor(actor),
+        ...formatDnd5eActorState(actor)
+      };
+    }
+    if (view === "statblock") {
+      return {
+        view: "statblock",
+        ...this.summarizeActor(actor),
+        ...formatDnd5eActorStatblock(actor)
+      };
+    }
+    return super.detailActor(actor, { view });
   }
 
   _applyShorthand(systemData, shorthand) {

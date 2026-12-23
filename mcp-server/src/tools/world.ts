@@ -7,8 +7,13 @@ export function registerWorldTools(server: McpServer, bridge: FoundryBridge) {
   server.tool(
     "foundry_status",
     "Check connection status to the Foundry VTT v14 GM session and return world, system (e.g., dnd5e / Dark Matter), active scene, online users, and document counts.",
-    {},
-    async () => {
+    {
+      includeModules: z
+        .boolean()
+        .optional()
+        .describe("Include full list of active Foundry modules (default false; returns activeModuleCount instead)")
+    },
+    async (params) => {
       const session = bridge.getSessionInfo();
       if (!session.foundryConnected) {
         return jsonResult({
@@ -17,7 +22,7 @@ export function registerWorldTools(server: McpServer, bridge: FoundryBridge) {
           hint: "Open your Foundry VTT world in Chrome as GM with the Foundry Mayo MCP Bridge module enabled and API key configured."
         });
       }
-      const status = await bridge.request("world.status");
+      const status = await bridge.request("world.status", params);
       return jsonResult({ connected: true, session, world: status });
     }
   );
@@ -35,13 +40,41 @@ export function registerWorldTools(server: McpServer, bridge: FoundryBridge) {
 
   server.tool(
     "foundry_list_chat",
-    "Read recent Foundry chat messages and dice rolls.",
+    "Read recent Foundry chat messages and dice rolls with lossless plain-text formatting and structured roll/dice/whisper metadata.",
     {
       limit: z.number().int().min(1).max(200).optional().describe("Max messages to return (default 30)"),
       speaker: z.string().optional().describe("Filter by speaker name substring"),
-      includeWhispers: z.boolean().optional().describe("Include GM whispers (default true)")
+      includeWhispers: z.boolean().optional().describe("Include GM whispers (default true)"),
+      since: z
+        .union([z.string(), z.number()])
+        .optional()
+        .describe("Only messages on or after this ISO timestamp or epoch ms"),
+      contentMode: z
+        .enum(["text", "html"])
+        .optional()
+        .describe("Content format: 'text' (default, lossless HTML-to-plain-text) or 'html' (raw HTML)")
     },
     async (params) => jsonResult(await bridge.request("chat.list", params))
+  );
+
+  server.tool(
+    "foundry_list_changed",
+    "List all Foundry world documents modified on or after a timestamp (using _stats.modifiedTime, including embedded JournalEntryPages and Actor Items) so /post-session catches every mid-week edit.",
+    {
+      since: z
+        .union([z.string(), z.number()])
+        .describe("ISO timestamp or epoch ms (e.g., last 'Session N Processed' marker timestamp)"),
+      types: z
+        .array(z.enum(["Scene", "Actor", "Item", "JournalEntry", "RollTable", "Playlist", "Macro", "Folder"]))
+        .optional()
+        .describe("Document types to check (default: Scene, Actor, Item, JournalEntry, RollTable, Playlist)"),
+      includePages: z
+        .boolean()
+        .optional()
+        .describe("Check individual JournalEntryPage modified timestamps (default true)"),
+      limit: z.number().int().min(1).max(500).optional().describe("Max documents to return (default 200)")
+    },
+    async (params) => jsonResult(await bridge.request("world.list_changed", params))
   );
 
   server.tool(

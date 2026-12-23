@@ -15,12 +15,12 @@ export const actorHandlers = {
     return actors.slice(0, limit).map((a) => adapter.summarizeActor(a));
   },
 
-  "actors.get": async ({ actorId } = {}) => {
+  "actors.get": async ({ actorId, view = "full" } = {}) => {
     const actor =
       game.actors.get(actorId) ??
       game.actors.find((a) => a.name.toLowerCase() === String(actorId).toLowerCase());
     if (!actor) throw new Error(`Actor not found: "${actorId}"`);
-    return getSystemAdapter().detailActor(actor);
+    return getSystemAdapter().detailActor(actor, { view });
   },
 
   "actors.search": async ({ query, type, limit = 25 } = {}) => {

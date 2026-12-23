@@ -6,6 +6,7 @@ import {
   resolveScene,
   resolveSceneCoordinates
 } from "../utils.mjs";
+import { expandLightInputs, expandWallInputs } from "../formatters.mjs";
 
 function getSceneBackground(scene) {
   if (scene.levels?.size) {
@@ -330,7 +331,18 @@ export const sceneHandlers = {
     return { id: scene.id, name: scene.name, active: scene.active };
   },
 
-  "scenes.walls_lights": async ({ sceneId, operation, walls, lights, wallId, doorState, ids } = {}) => {
+  "scenes.walls_lights": async ({
+    sceneId,
+    operation,
+    coordMode = "normalized",
+    walls,
+    polylines,
+    lights,
+    wallId,
+    doorState,
+    ids,
+    returnIds = false
+  } = {}) => {
     const scene = resolveScene(sceneId);
     switch (operation) {
       case "list":
@@ -355,45 +367,31 @@ export const sceneHandlers = {
           }))
         };
       case "addWalls": {
-        const docs = (walls ?? []).map((w) => {
-          if (w.coordMode === "normalized" || w.coordMode === "grid") {
-            const p1 = resolveSceneCoordinates(scene, { x: w.x1, y: w.y1, coordMode: w.coordMode });
-            const p2 = resolveSceneCoordinates(scene, { x: w.x2, y: w.y2, coordMode: w.coordMode });
-            return {
-              c: [p1.x, p1.y, p2.x, p2.y],
-              door: w.door ?? 0,
-              ds: w.ds ?? 0,
-              move: w.move ?? 20,
-              sight: w.sight ?? 20,
-              light: w.light ?? 20,
-              sound: w.sound ?? 20
-            };
-          }
-          return w;
+        const docs = expandWallInputs({
+          walls,
+          polylines,
+          defaultCoordMode: coordMode,
+          resolvePoint: (pt) => resolveSceneCoordinates(scene, pt)
         });
         const created = await scene.createEmbeddedDocuments("Wall", docs);
-        return { createdIds: created.map((c) => c.id), count: created.length };
+        const doorIds = created.filter((c) => (c.door ?? 0) > 0).map((c) => c.id);
+        return {
+          count: created.length,
+          ...(doorIds.length > 0 ? { doorIds } : {}),
+          ...(returnIds ? { createdIds: created.map((c) => c.id) } : {})
+        };
       }
       case "addLights": {
-        const docs = (lights ?? []).map((l) => {
-          const pos = resolveSceneCoordinates(scene, {
-            x: l.x,
-            y: l.y,
-            coordMode: l.coordMode ?? "normalized"
-          });
-          return {
-            x: pos.x,
-            y: pos.y,
-            config: {
-              dim: l.dim ?? 30,
-              bright: l.bright ?? 15,
-              color: l.color ?? null,
-              alpha: l.alpha ?? 0.5
-            }
-          };
+        const docs = expandLightInputs({
+          lights,
+          defaultCoordMode: coordMode,
+          resolvePoint: (pt) => resolveSceneCoordinates(scene, pt)
         });
         const created = await scene.createEmbeddedDocuments("AmbientLight", docs);
-        return { createdIds: created.map((c) => c.id), count: created.length };
+        return {
+          count: created.length,
+          ...(returnIds ? { createdIds: created.map((c) => c.id) } : {})
+        };
       }
       case "setDoorState": {
         const wall = scene.walls.get(wallId);
