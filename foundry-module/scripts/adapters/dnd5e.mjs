@@ -162,8 +162,19 @@ function parseDamagePart(part) {
   };
 }
 
+const MOVEMENT_SPEED_KEYS = new Set(["walk", "burrow", "climb", "fly", "swim", "jump"]);
+const SENSE_RANGE_KEYS = new Set(["blindsight", "darkvision", "tremorsense", "truesight", "thermalsight"]);
+
+function isDnd5eV6() {
+  const major = Number(String(globalThis.game?.system?.version ?? "").split(".")[0]);
+  if (Number.isFinite(major) && major >= 6) return true;
+  return Boolean(
+    globalThis.CONFIG?.Actor?.dataModels?.npc?.schema?.fields?.attributes?.fields?.ac?.fields?.override
+  );
+}
+
 /**
- * D&D 5e / Dark Matter 5e (dnd5e v5.3+) system adapter.
+ * D&D 5e / Dark Matter 5e (dnd5e v5.3+ / v6.x) system adapter.
  * Maps friendly shorthand fields and high-level actions/traits into native Foundry
  * dnd5e system.* paths and clickable dnd5e v5 activities while preserving raw overrides.
  */
@@ -184,7 +195,7 @@ export class Dnd5eSystemAdapter extends BaseSystemAdapter {
       hp: sys.attributes?.hp
         ? { value: sys.attributes.hp.value, max: sys.attributes.hp.max, temp: sys.attributes.hp.temp ?? 0 }
         : null,
-      ac: sys.attributes?.ac?.value ?? sys.attributes?.ac?.flat ?? null,
+      ac: sys.attributes?.ac?.value ?? sys.attributes?.ac?.override ?? sys.attributes?.ac?.flat ?? null,
       cr: sys.details?.cr ?? null,
       level: sys.details?.level ?? null,
       creatureType: sys.details?.type?.value ?? null
@@ -259,22 +270,64 @@ export class Dnd5eSystemAdapter extends BaseSystemAdapter {
       out.attributes = out.attributes ?? {};
       out.attributes.ac =
         typeof shorthand.ac === "number"
-          ? { flat: shorthand.ac, calc: "flat" }
+          ? isDnd5eV6()
+            ? { override: shorthand.ac }
+            : { flat: shorthand.ac, calc: "flat" }
           : shorthand.ac;
     }
 
     if (shorthand.speed !== undefined) {
       out.attributes = out.attributes ?? {};
-      if (typeof shorthand.speed === "number") {
-        out.attributes.movement = { walk: shorthand.speed, units: "ft" };
-      } else if (typeof shorthand.speed === "object") {
-        out.attributes.movement = { units: "ft", ...shorthand.speed };
+      if (isDnd5eV6()) {
+        if (typeof shorthand.speed === "number") {
+          out.attributes.movement = { speeds: { walk: shorthand.speed }, units: "ft" };
+        } else if (typeof shorthand.speed === "object") {
+          const speeds =
+            shorthand.speed.speeds && typeof shorthand.speed.speeds === "object"
+              ? { ...shorthand.speed.speeds }
+              : {};
+          const mov = { units: "ft" };
+          for (const [k, v] of Object.entries(shorthand.speed)) {
+            if (k === "speeds") continue;
+            if (MOVEMENT_SPEED_KEYS.has(k)) {
+              speeds[k] = v;
+            } else {
+              mov[k] = v;
+            }
+          }
+          if (Object.keys(speeds).length > 0) mov.speeds = speeds;
+          out.attributes.movement = mov;
+        }
+      } else {
+        if (typeof shorthand.speed === "number") {
+          out.attributes.movement = { walk: shorthand.speed, units: "ft" };
+        } else if (typeof shorthand.speed === "object") {
+          out.attributes.movement = { units: "ft", ...shorthand.speed };
+        }
       }
     }
 
     if (shorthand.senses && typeof shorthand.senses === "object") {
       out.attributes = out.attributes ?? {};
-      out.attributes.senses = { units: "ft", ...shorthand.senses };
+      if (isDnd5eV6()) {
+        const ranges =
+          shorthand.senses.ranges && typeof shorthand.senses.ranges === "object"
+            ? { ...shorthand.senses.ranges }
+            : {};
+        const senses = { units: "ft" };
+        for (const [k, v] of Object.entries(shorthand.senses)) {
+          if (k === "ranges") continue;
+          if (SENSE_RANGE_KEYS.has(k)) {
+            ranges[k] = v;
+          } else {
+            senses[k] = v;
+          }
+        }
+        if (Object.keys(ranges).length > 0) senses.ranges = ranges;
+        out.attributes.senses = senses;
+      } else {
+        out.attributes.senses = { units: "ft", ...shorthand.senses };
+      }
     }
 
     if (shorthand.spellcasting) {

@@ -184,18 +184,32 @@ export function formatChatMessage(m, { contentMode = "text", resolveUserName } =
  * Convert live Foundry v14 values (including `Set` and `Map` on DataModel fields)
  * into plain JSON-safe values so `JSON.stringify` never turns a `Set` into `{}`.
  */
-export function toPlainJson(value, seen = new WeakSet()) {
+export function toPlainJson(value, seen = new WeakSet(), depth = 0) {
   if (value === null || value === undefined) return value;
   const t = typeof value;
   if (t !== "object") return value;
+  if (depth >= 12) return undefined;
+
+  if (
+    typeof value.documentName === "string" &&
+    typeof value.uuid === "string" &&
+    typeof value.toObject === "function"
+  ) {
+    return {
+      uuid: value.uuid,
+      id: value.id ?? value._id ?? null,
+      name: value.name ?? null,
+      documentName: value.documentName
+    };
+  }
 
   if (value instanceof Set) {
-    return Array.from(value, (v) => toPlainJson(v, seen));
+    return Array.from(value, (v) => toPlainJson(v, seen, depth + 1));
   }
   if (value instanceof Map) {
     const out = {};
     for (const [k, v] of value.entries()) {
-      out[String(k)] = toPlainJson(v, seen);
+      out[String(k)] = toPlainJson(v, seen, depth + 1);
     }
     return out;
   }
@@ -203,12 +217,12 @@ export function toPlainJson(value, seen = new WeakSet()) {
   seen.add(value);
   try {
     if (Array.isArray(value)) {
-      return value.map((v) => toPlainJson(v, seen));
+      return value.map((v) => toPlainJson(v, seen, depth + 1));
     }
     const out = {};
     for (const [k, v] of Object.entries(value)) {
       if (typeof v === "function" || v === undefined) continue;
-      out[k] = toPlainJson(v, seen);
+      out[k] = toPlainJson(v, seen, depth + 1);
     }
     return out;
   } finally {
@@ -481,7 +495,7 @@ export function formatDnd5eActorState(actor) {
 
   const state = {
     hp,
-    ac: sys.attributes?.ac?.value ?? sys.attributes?.ac?.flat ?? null,
+    ac: sys.attributes?.ac?.value ?? sys.attributes?.ac?.override ?? sys.attributes?.ac?.flat ?? null,
     ...(death !== undefined ? { death } : {}),
     exhaustion: sys.attributes?.exhaustion ?? 0,
     ...(sys.attributes?.inspiration !== undefined
@@ -546,9 +560,11 @@ export function extractShipSummary(sys = {}, { includeTraits = true } = {}) {
   if (sys.attributes?.capacity !== undefined) ship.capacity = toPlainJson(sys.attributes.capacity);
   if (sys.attributes?.movement) {
     const m = sys.attributes.movement;
+    const walk = m.speeds?.walk ?? m.walk;
+    const fly = m.speeds?.fly ?? m.fly;
     ship.movement = {
-      ...(m.walk !== undefined ? { walk: m.walk } : {}),
-      ...(m.fly !== undefined ? { fly: m.fly } : {}),
+      ...(walk !== undefined ? { walk } : {}),
+      ...(fly !== undefined ? { fly } : {}),
       ...(m.units !== undefined ? { units: m.units } : {})
     };
   }
@@ -649,7 +665,7 @@ export function formatDnd5eActorStatblock(actor) {
           ...(hpRaw.formula ? { formula: hpRaw.formula } : {})
         }
       : null,
-    ac: sys.attributes?.ac?.value ?? sys.attributes?.ac?.flat ?? null,
+    ac: sys.attributes?.ac?.value ?? sys.attributes?.ac?.override ?? sys.attributes?.ac?.flat ?? null,
     speed: sys.attributes?.movement ? toPlainJson(sys.attributes.movement) : null,
     senses: sys.attributes?.senses ? toPlainJson(sys.attributes.senses) : null,
     abilities,

@@ -29,10 +29,11 @@ export class BaseSystemAdapter {
   }
 
   detailActor(actor, { view: _view = "full" } = {}) {
+    const rawSystem = typeof actor.toObject === "function" ? actor.toObject().system : actor.system;
     return {
       view: "full",
       ...this.summarizeActor(actor),
-      system: actor.system ? toPlainJson(actor.system) : {},
+      system: rawSystem ? toPlainJson(rawSystem) : {},
       items: actor.items.map((item) => ({
         id: item.id,
         name: item.name,

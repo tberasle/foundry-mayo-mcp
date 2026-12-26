@@ -16,13 +16,14 @@ import { findRepoRoot } from "./factory/lib/catalogs.mjs";
 import { readJsonFile, writeJsonAtomic } from "./factory/lib/manifest.mjs";
 import { withFoundryClient } from "./foundry-client.mjs";
 
-const DEFAULT_PACKS = [
+export const DEFAULT_PACKS = [
   "world.darkmatter-generated",
   "world.darkmatter-generated-loot",
   "world.darkmatter-ship-interiors",
   "mage-hand-press-dark-matter.monsters",
   "mage-hand-press-dark-matter.spells",
-  "mage-hand-press-dark-matter.items"
+  "mage-hand-press-dark-matter.equipment",
+  "mage-hand-press-dark-matter.ships"
 ];
 
 function getCachePath(repoRoot = findRepoRoot()) {

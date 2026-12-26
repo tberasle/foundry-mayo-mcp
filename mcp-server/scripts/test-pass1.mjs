@@ -5,6 +5,7 @@ import {
   collectChangedDocuments,
   expandLightInputs,
   expandWallInputs,
+  extractShipSummary,
   formatChatMessage,
   formatCompendiumSummary,
   formatDnd5eActorState,
@@ -12,8 +13,12 @@ import {
   htmlToPlainText,
   parseSinceMs,
   resolveNotePreset,
-  stripFoundryBookkeeping
+  stripFoundryBookkeeping,
+  toPlainJson
 } from "../../foundry-module/scripts/formatters.mjs";
+import { BaseSystemAdapter } from "../../foundry-module/scripts/adapters/base.mjs";
+import { Dnd5eSystemAdapter } from "../../foundry-module/scripts/adapters/dnd5e.mjs";
+import { DEFAULT_PACKS } from "./query-compendium.mjs";
 
 const savings = [];
 function recordSaving(label, beforeBytes, afterBytes) {
@@ -618,6 +623,190 @@ test("6. Polyline walls (watertight), light presets, note presets, and legacy co
     Buffer.byteLength(JSON.stringify(legacyWalls)),
     Buffer.byteLength(JSON.stringify(polylineInput))
   );
+});
+
+test("dnd5e 6.x compatibility: toPlainJson collapses Document refs and caps depth", () => {
+  const actorDoc = {
+    documentName: "Actor",
+    uuid: "Actor.pc1",
+    id: "pc1",
+    name: "Jojo",
+    toObject() {
+      return { name: "Jojo", huge: "x".repeat(10000) };
+    }
+  };
+  const armorDoc = {
+    documentName: "Item",
+    uuid: "Actor.pc1.Item.arm1",
+    id: "arm1",
+    name: "Chain Mail",
+    toObject() {
+      return { name: "Chain Mail" };
+    }
+  };
+  const systemLike = {
+    attributes: {
+      hd: { actor: actorDoc, altActor: actorDoc },
+      ac: { equippedArmor: armorDoc, backupArmor: armorDoc }
+    }
+  };
+  const plain = toPlainJson(systemLike);
+  assert.deepEqual(plain.attributes.hd.actor, {
+    uuid: "Actor.pc1",
+    id: "pc1",
+    name: "Jojo",
+    documentName: "Actor"
+  });
+  assert.deepEqual(plain.attributes.hd.altActor, plain.attributes.hd.actor);
+  assert.deepEqual(plain.attributes.ac.equippedArmor, {
+    uuid: "Actor.pc1.Item.arm1",
+    id: "arm1",
+    name: "Chain Mail",
+    documentName: "Item"
+  });
+
+  // Verify depth cap prevents runaway nesting
+  let deep = { leaf: "ok" };
+  for (let i = 0; i < 20; i++) deep = { child: deep };
+  const deepJson = JSON.stringify(toPlainJson(deep));
+  assert.equal(deepJson.includes("leaf"), false);
+});
+
+test("BaseSystemAdapter.detailActor uses actor.toObject().system when available", () => {
+  const adapter = new BaseSystemAdapter();
+  const fakeActor = {
+    id: "pc1",
+    uuid: "Actor.pc1",
+    name: "Jojo",
+    type: "character",
+    img: "jojo.webp",
+    folder: null,
+    items: [],
+    effects: [],
+    hasPlayerOwner: true,
+    system: {
+      poisonedLiveRef: {
+        documentName: "Actor",
+        uuid: "Actor.pc1",
+        id: "pc1",
+        name: "Jojo",
+        toObject: () => ({})
+      },
+      shouldNotAppear: true
+    },
+    toObject() {
+      return {
+        system: {
+          attributes: { hp: { value: 31, max: 31 } }
+        }
+      };
+    }
+  };
+  const detail = adapter.detailActor(fakeActor, { view: "full" });
+  assert.deepEqual(detail.system, { attributes: { hp: { value: 31, max: 31 } } });
+  assert.equal("shouldNotAppear" in detail.system, false);
+});
+
+test("Dnd5eSystemAdapter maps shorthand for dnd5e 6.x and preserves legacy 5.x", () => {
+  const prevGame = globalThis.game;
+  const prevFoundry = globalThis.foundry;
+  const prevConfig = globalThis.CONFIG;
+  const adapter = new Dnd5eSystemAdapter();
+  try {
+    globalThis.foundry = {
+      utils: {
+        deepClone: (v) => structuredClone(v),
+        mergeObject: (a, b) => ({ ...(a ?? {}), ...(b ?? {}) })
+      }
+    };
+    globalThis.CONFIG = {};
+
+    globalThis.game = { system: { version: "6.1.2" } };
+    const v6 = adapter.buildActorData({
+      name: "Test V6",
+      shorthand: {
+        ac: 15,
+        speed: { walk: 30, fly: 60, hover: true },
+        senses: { darkvision: 60, special: "radar" }
+      }
+    });
+    assert.deepEqual(v6.system.attributes.ac, { override: 15 });
+    assert.deepEqual(v6.system.attributes.movement, {
+      units: "ft",
+      hover: true,
+      speeds: { walk: 30, fly: 60 }
+    });
+    assert.deepEqual(v6.system.attributes.senses, {
+      units: "ft",
+      special: "radar",
+      ranges: { darkvision: 60 }
+    });
+
+    const v6NumSpeed = adapter.buildActorData({
+      name: "Test V6 Numeric Speed",
+      shorthand: { speed: 40 }
+    });
+    assert.deepEqual(v6NumSpeed.system.attributes.movement, {
+      speeds: { walk: 40 },
+      units: "ft"
+    });
+
+    globalThis.game = { system: { version: "5.3.3" } };
+    const v5 = adapter.buildActorData({
+      name: "Test V5",
+      shorthand: {
+        ac: 15,
+        speed: { walk: 30, fly: 60, hover: true },
+        senses: { darkvision: 60, special: "radar" }
+      }
+    });
+    assert.deepEqual(v5.system.attributes.ac, { flat: 15, calc: "flat" });
+    assert.deepEqual(v5.system.attributes.movement, {
+      units: "ft",
+      walk: 30,
+      fly: 60,
+      hover: true
+    });
+    assert.deepEqual(v5.system.attributes.senses, {
+      units: "ft",
+      darkvision: 60,
+      special: "radar"
+    });
+  } finally {
+    globalThis.game = prevGame;
+    globalThis.foundry = prevFoundry;
+    globalThis.CONFIG = prevConfig;
+  }
+});
+
+test("dnd5e 6.x formatters read ac.override and movement.speeds cleanly", () => {
+  const shipV6 = {
+    type: "mage-hand-press-dark-matter.ship",
+    system: {
+      attributes: {
+        ac: { override: 16 },
+        hp: { value: 90, max: 100 },
+        movement: { units: "ft", speeds: { walk: 3000, fly: 1500 } }
+      },
+      traits: { size: "mega-transport" }
+    },
+    items: [],
+    effects: []
+  };
+  const state = formatDnd5eActorState(shipV6);
+  const statblock = formatDnd5eActorStatblock(shipV6);
+  const shipSummary = extractShipSummary(shipV6.system);
+
+  assert.equal(state.ac, 16);
+  assert.equal(statblock.ac, 16);
+  assert.deepEqual(shipSummary.movement, { walk: 3000, fly: 1500, units: "ft" });
+  assert.deepEqual(state.ship.movement, { walk: 3000, fly: 1500, units: "ft" });
+});
+
+test("query-compendium DEFAULT_PACKS targets Dark Matter 2.2.0 packs", () => {
+  assert.equal(DEFAULT_PACKS.includes("mage-hand-press-dark-matter.equipment"), true);
+  assert.equal(DEFAULT_PACKS.includes("mage-hand-press-dark-matter.ships"), true);
+  assert.equal(DEFAULT_PACKS.includes("mage-hand-press-dark-matter.items"), false);
 });
 
 test.after(() => {

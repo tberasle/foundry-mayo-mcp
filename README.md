@@ -1,6 +1,6 @@
 # Foundry Mayo MCP
 
-Self-hosted **Foundry VTT v14** Model Context Protocol (MCP) server and drop-in Foundry bridge module built for **Antigravity** and **Gemini CLI**—100% free, zero cloud relays, and zero extra daemons on your Raspberry Pi.
+Self-hosted **Foundry VTT v14** Model Context Protocol (MCP) server and drop-in Foundry bridge module built for **Antigravity** and **Gemini CLI**—100% free, zero cloud relays, and zero extra daemons on your Foundry server.
 
 ## Architecture
 
@@ -9,16 +9,16 @@ Antigravity / Gemini CLI
         │  MCP (Stdio)
         ▼
 Local MCP Server (127.0.0.1:31415, API Key + Origin Pinning + optional TLS)
-        ▲  ws://127.0.0.1:31415 (outbound from your Chrome GM tab)
+        ▲  ws://127.0.0.1:31415 (outbound from your GM browser tab)
         │
-Chrome GM Session ──HTTPS (Cloudflare Tunnel)──▶ Raspberry Pi Foundry VTT v14
+GM Browser Session ──HTTP/HTTPS──▶ Foundry VTT v14 Server (local or remote)
 ```
 
-* **Raspberry Pi setup:** Install **one Foundry module** and enable it. No SSH, SFTP, Samba, Docker, or open ports required—uploads stream straight through Foundry v14's native `FilePicker.implementation.upload()`.
+* **Works with local or remote Foundry servers:** Your Foundry VTT server does **not** need to run on the same machine as the MCP server. All access and file uploads happen through your open GM browser tab via Foundry v14's native APIs (including `FilePicker.implementation.upload()`). Install **one Foundry module** and enable it—no extra server daemons, SSH, SFTP, Samba, Docker, or open ports required.
 * **Security:**
   * Binds strictly to `127.0.0.1` (never exposed to LAN/internet).
   * **256-bit API key** verified via constant-time handshake (`crypto.timingSafeEqual`). Stored in Foundry's **`client`-scoped** settings so players never receive the GM's key.
-  * **Origin allowlist** (`allowedOrigins`) pins connections to your exact Cloudflare Tunnel HTTPS URL (`https://your-foundry-domain`), blocking cross-site WebSocket hijacking from other browser tabs.
+  * **Origin allowlist** (`allowedOrigins`) pins connections to your exact Foundry URL (e.g., `https://your-foundry-domain` or `http://localhost:30000`), blocking cross-site WebSocket hijacking from other browser tabs.
   * **Optional `wss://` TLS certificate** support via `npm run generate-cert`.
   * **Opt-in script execution:** `foundry_execute_script` is disabled by default until you toggle it on in Foundry Module Settings.
 * **System-Agnostic + Dark Matter 5e / D&D 5e Ready:** Core tools work on any Foundry v14 system; a pluggable adapter auto-detects `dnd5e` (used by **Dark Matter 5e**) for convenient actor stat-block shorthand while still passing raw `system` overrides.
@@ -34,9 +34,9 @@ npm install
 npm run build
 npm run setup-key -- --origin https://YOUR-FOUNDRY-DOMAIN
 ```
-This creates `~/.foundry-mayo-mcp/config.json` with a random API key, pins your Cloudflare Tunnel origin, and prints your Antigravity config snippet.
+This creates `~/.foundry-mayo-mcp/config.json` with a random API key, pins your Foundry origin, and prints your Antigravity config snippet.
 
-### 2. Install the Module on Your Raspberry Pi Foundry v14 Server
+### 2. Install the Module on Your Foundry v14 Server
 In Foundry Setup → **Add-on Modules** → **Install Module**, paste the Manifest URL:
 ```
 https://github.com/tberasle/foundry-mayo-mcp/releases/latest/download/module.json

@@ -358,7 +358,7 @@ export const compendiumHandlers = {
       folderPath: folderPath ?? null,
       cr: doc.system?.details?.cr ?? null,
       hp: doc.system?.attributes?.hp?.max ?? null,
-      ac: doc.system?.attributes?.ac?.flat ?? doc.system?.attributes?.ac?.value ?? null,
+      ac: doc.system?.attributes?.ac?.value ?? doc.system?.attributes?.ac?.override ?? doc.system?.attributes?.ac?.flat ?? null,
       itemCount: doc.items?.size ?? 0
     };
   },
