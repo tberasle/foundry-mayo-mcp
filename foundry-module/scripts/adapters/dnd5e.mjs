@@ -58,25 +58,25 @@ function guessActionIcon(spec, kind, isRanged = false, isSpell = false) {
   const n = String(spec?.name ?? "").toLowerCase();
 
   if (/\b(bow|shortbow|longbow|recurve|crossbow)\b/.test(n)) {
-    return "icons/weapons/bows/shortbow-recurve-brown.webp";
+    return "icons/weapons/bows/shortbow-recurve.webp";
   }
   if (/\b(javelin|dart)\b/.test(n)) {
-    return "icons/weapons/thrown/javelin-simple.webp";
+    return "icons/weapons/thrown/dart-feathered.webp";
   }
   if (/\b(spear|pike|lance|halberd|glaive|trident)\b/.test(n)) {
     return "icons/weapons/polearms/spear-flared-gold.webp";
   }
   if (/\b(knife|dagger|stiletto|shiv|dirk)\b/.test(n)) {
-    return "icons/weapons/daggers/dagger-curved-steel.webp";
+    return "icons/weapons/daggers/dagger-curved-black.webp";
   }
   if (/\b(staff|quarterstaff|sun-staff|rod|wand)\b/.test(n)) {
     return "icons/weapons/staves/staff-simple-brown.webp";
   }
   if (/\b(wrench|wrenchinator|hammer|maul|mace|club|baton|crowbar)\b/.test(n)) {
-    return "icons/weapons/hammers/hammer-war-steel.webp";
+    return "icons/weapons/hammers/hammer-double-steel.webp";
   }
   if (/\b(axe|hatchet|cleaver)\b/.test(n)) {
-    return "icons/weapons/axes/axe-battle-steel.webp";
+    return "icons/weapons/axes/axe-battle.webp";
   }
   if (/\b(grenade|bomb|explosive|mine|missile|torpedo)\b/.test(n)) {
     return "icons/weapons/thrown/bomb-fuse-black-pink.webp";

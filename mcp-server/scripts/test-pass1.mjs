@@ -20,6 +20,10 @@ import {
 import { BaseSystemAdapter } from "../../foundry-module/scripts/adapters/base.mjs";
 import { Dnd5eSystemAdapter } from "../../foundry-module/scripts/adapters/dnd5e.mjs";
 import { DEFAULT_PACKS } from "./query-compendium.mjs";
+import { levelHandlers } from "../../foundry-module/scripts/handlers/levels.mjs";
+import { tokenHandlers } from "../../foundry-module/scripts/handlers/tokens.mjs";
+import { sceneHandlers } from "../../foundry-module/scripts/handlers/scenes.mjs";
+import { noteHandlers } from "../../foundry-module/scripts/handlers/notes.mjs";
 
 const savings = [];
 function recordSaving(label, beforeBytes, afterBytes) {
@@ -891,6 +895,126 @@ test("query-compendium DEFAULT_PACKS targets Dark Matter 2.2.0 packs", () => {
   assert.equal(DEFAULT_PACKS.includes("mage-hand-press-dark-matter.equipment"), true);
   assert.equal(DEFAULT_PACKS.includes("mage-hand-press-dark-matter.ships"), true);
   assert.equal(DEFAULT_PACKS.includes("mage-hand-press-dark-matter.items"), false);
+});
+
+test("v14 levels/level handling on tokens.list, scenes.get, walls/lights/sounds, notes.place, and levels.configure_party_ship", async () => {
+  const prevConfig = globalThis.CONFIG;
+  const prevGame = globalThis.game;
+  const prevCanvas = globalThis.canvas;
+  const prevFoundry = globalThis.foundry;
+  const prevConst = globalThis.CONST;
+  try {
+    globalThis.CONST = { DOCUMENT_OWNERSHIP_LEVELS: { OBSERVER: 2, OWNER: 3 } };
+    const schemaWithLevels = { schema: { fields: { levels: {} } } };
+    const schemaWithLevel = { schema: { fields: { level: {} } } };
+    globalThis.CONFIG = {
+      Token: { documentClass: schemaWithLevel },
+      Wall: { documentClass: schemaWithLevels },
+      AmbientLight: { documentClass: schemaWithLevels },
+      AmbientSound: { documentClass: schemaWithLevels },
+      Note: { documentClass: schemaWithLevels }
+    };
+    globalThis.foundry = {
+      utils: {
+        deepClone: (v) => structuredClone(v),
+        mergeObject: (a, b) => ({ ...a, ...b })
+      }
+    };
+
+    const createdCalls = [];
+    const levelDoc = { id: "lvlMain", name: "Deck 1", elevation: { bottom: 10, top: 30 }, background: { src: "a.webp" } };
+    const mockScene = {
+      id: "sc1",
+      uuid: "Scene.sc1",
+      name: "Test Ship",
+      active: true,
+      navigation: false,
+      width: 1000,
+      height: 1000,
+      padding: 0,
+      initialLevel: "lvlMain",
+      levels: {
+        size: 1,
+        contents: [levelDoc],
+        get: (id) => (id === "lvlMain" ? levelDoc : null)
+      },
+      grid: { size: 100, type: 1, distance: 5, units: "ft" },
+      fog: { mode: 1 },
+      tokens: Object.assign(
+        [{ id: "t1", name: "PC1", actorId: "pc1", x: 100, y: 100, width: 1, height: 1, hidden: false, elevation: 10, level: "lvlMain", disposition: 1 }],
+        {
+          find: () => null,
+          contents: []
+        }
+      ),
+      notes: [],
+      walls: { size: 0, contents: [] },
+      lights: { size: 0, contents: [] },
+      sounds: { size: 0, contents: [] },
+      tiles: { contents: [] },
+      ownership: { default: 0 },
+      update: async () => {},
+      createEmbeddedDocuments: async (type, docs) => {
+        createdCalls.push({ type, docs });
+        return docs.map((d, i) => ({ id: `${type}_${i}`, ...d }));
+      }
+    };
+    mockScene.tokens.map = Array.prototype.map.bind(mockScene.tokens);
+    mockScene.notes.map = Array.prototype.map.bind(mockScene.notes);
+
+    const pcActor = {
+      id: "pc2",
+      name: "PC2",
+      type: "character",
+      folder: { name: "PCs", folder: null },
+      hasPlayerOwner: true,
+      getTokenDocument: async (overrides) => ({ toObject: () => ({ ...overrides, actorId: "pc2", name: "PC2" }) })
+    };
+    const settingsStore = { partyShipActorId: "", partyShipSceneId: "sc1", partyActorFolder: "PCs" };
+    globalThis.game = {
+      version: "14.371",
+      scenes: { get: (id) => (id === "sc1" ? mockScene : null), find: () => mockScene, viewed: mockScene, active: mockScene, contents: [mockScene] },
+      actors: { get: () => null, find: () => null, contents: [pcActor] },
+      journal: { get: (id) => (id === "j1" ? { id: "j1", name: "Notes", pages: { contents: [] } } : null), find: () => null },
+      users: { contents: [] },
+      settings: {
+        get: (_mod, k) => settingsStore[k],
+        set: async (_mod, k, v) => { settingsStore[k] = v; }
+      }
+    };
+    globalThis.canvas = { scene: mockScene };
+
+    // tokens.list & scenes.get expose token.level
+    const tokList = await tokenHandlers["tokens.list"]({ sceneId: "sc1" });
+    assert.equal(tokList.tokens[0].level, "lvlMain");
+    const sceneDetail = await sceneHandlers["scenes.get"]({ sceneId: "sc1" });
+    assert.equal(sceneDetail.tokens[0].level, "lvlMain");
+
+    // walls/lights/sounds attach levels: [initialLevel]
+    await sceneHandlers["scenes.walls_lights"]({ sceneId: "sc1", operation: "addWalls", walls: [{ c: [0, 0, 100, 0] }] });
+    await sceneHandlers["scenes.walls_lights"]({ sceneId: "sc1", operation: "addLights", lights: [{ x: 0.5, y: 0.5 }] });
+    await sceneHandlers["scenes.sounds"]({ sceneId: "sc1", operation: "addSounds", sounds: [{ path: "test.ogg", x: 0.5, y: 0.5 }] });
+    await noteHandlers["notes.place"]({ sceneId: "sc1", journalId: "j1", notes: [{ label: "Bridge", x: 0.5, y: 0.5, entryId: "j1" }] });
+    await levelHandlers["levels.configure_party_ship"]({ partyShipSceneId: "sc1", preparePartyShipScene: true });
+
+    const wallCall = createdCalls.find((c) => c.type === "Wall");
+    const lightCall = createdCalls.find((c) => c.type === "AmbientLight");
+    const soundCall = createdCalls.find((c) => c.type === "AmbientSound");
+    const noteCall = createdCalls.find((c) => c.type === "Note");
+    const tokenCall = createdCalls.find((c) => c.type === "Token");
+    assert.deepEqual(wallCall.docs[0].levels, ["lvlMain"]);
+    assert.deepEqual(lightCall.docs[0].levels, ["lvlMain"]);
+    assert.deepEqual(soundCall.docs[0].levels, ["lvlMain"]);
+    assert.deepEqual(noteCall.docs[0].levels, ["lvlMain"]);
+    assert.equal(tokenCall.docs[0].level, "lvlMain");
+    assert.equal(tokenCall.docs[0].elevation, 10);
+  } finally {
+    globalThis.CONFIG = prevConfig;
+    globalThis.game = prevGame;
+    globalThis.canvas = prevCanvas;
+    globalThis.foundry = prevFoundry;
+    globalThis.CONST = prevConst;
+  }
 });
 
 test.after(() => {

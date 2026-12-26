@@ -131,6 +131,20 @@ export const levelHandlers = {
         [gridSize, -gridSize],
         [0, gridSize * 2]
       ];
+      const tokenClass = globalThis.CONFIG?.Token?.documentClass;
+      const supportsTokenLevel = hasSchemaField(tokenClass, "level");
+      const targetLevel =
+        supportsTokenLevel && templateScene.levels?.size
+          ? templateScene.levels.get(templateScene.initialLevel) ?? templateScene.levels.contents[0] ?? null
+          : null;
+      const levelFields = targetLevel
+        ? {
+            level: targetLevel.id,
+            ...(Number.isFinite(Number(targetLevel.elevation?.bottom))
+              ? { elevation: Number(targetLevel.elevation.bottom) }
+              : {})
+          }
+        : {};
       const toCreate = [];
       for (let i = 0; i < pcs.length; i++) {
         const pc = pcs[i];
@@ -145,7 +159,8 @@ export const levelHandlers = {
           y: cy + oy,
           actorLink: true,
           disposition: 1,
-          hidden: false
+          hidden: false,
+          ...levelFields
         });
         toCreate.push(proto.toObject());
       }

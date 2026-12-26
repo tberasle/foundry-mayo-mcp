@@ -406,11 +406,11 @@ export const compendiumHandlers = {
 
     const defaultIcons = {
       loot: "icons/commodities/treasure/token-gold-gem-purple.webp",
-      consumable: "icons/consumables/potions/vial-cork-glowing-teal.webp",
+      consumable: "icons/consumables/potions/bottle-conical-corked-cyan.webp",
       weapon: "icons/weapons/guns/pistol-auto-tech-teal.webp",
-      equipment: "icons/equipment/neck/amulet-gold-sun.webp",
+      equipment: "icons/equipment/neck/amulet-geometric-gold-red.webp",
       tool: "icons/tools/hand/wrench-steel-grey.webp",
-      container: "icons/containers/chest/chest-reinforced-steel.webp"
+      container: "icons/containers/chest/chest-reinforced-steel-brown.webp"
     };
 
     const sysData = {

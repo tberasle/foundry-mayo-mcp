@@ -5506,3 +5506,77 @@ test("P0/P1 factory upgrades: linkFirstTextMatch, journalOwnershipUpdates, autoL
   assert.ok(autoUpsert);
   assert.match(autoUpsert.params.contentHtml, /@UUID\[Scene\.sceneForgeSys\]\{Forge\}/);
 });
+
+test("58. Regression: auditWorld detects missing compendium packs (renamed packs) and broken RollTable documentUuids/descriptions", async () => {
+  const repoRoot = makeTempRepo();
+  fs.mkdirSync(path.join(repoRoot, "campaign-notes"), { recursive: true });
+  fs.writeFileSync(
+    path.join(repoRoot, "campaign-notes", "compendium-index.json"),
+    JSON.stringify({
+      schemaVersion: 1,
+      packs: {
+        "mage-hand-press-dark-matter.equipment": [
+          { id: "eqOk", uuid: "Compendium.mage-hand-press-dark-matter.equipment.Item.eqOk", name: "Blaster" }
+        ]
+      }
+    }),
+    "utf8"
+  );
+
+  const mockClient = {
+    async request(action, params) {
+      switch (action) {
+        case "scenes.list":
+          return [{ id: "SC1", name: "Bridge", navigation: false, folder: null, folderId: null }];
+        case "actors.list":
+          return [{ id: "AC1", name: "Hero", folder: null, folderId: null }];
+        case "journals.list":
+          return [{ id: "J1", name: "Loot Log", folder: null, folderId: null }];
+        case "journals.get":
+          return {
+            id: params.journalId,
+            pages: [
+              {
+                name: "Gear",
+                content:
+                  "@UUID[Compendium.mage-hand-press-dark-matter.equipment.Item.eqOk] " +
+                  "@UUID[Compendium.mage-hand-press-dark-matter.items.Item.legacyItem]"
+              }
+            ]
+          };
+        case "folders.list":
+          return [];
+        case "playlists.manage":
+          return { playlists: [] };
+        case "regions.list":
+          return { regions: [] };
+        case "compendiums.list":
+          return [{ collection: "mage-hand-press-dark-matter.equipment", type: "Item" }];
+        case "rolltables.manage":
+          if (params.operation === "list") {
+            return { tables: [{ id: "RT1", name: "Random Salvage", folder: null, folderId: null }] };
+          }
+          return {
+            id: "RT1",
+            name: "Random Salvage",
+            results: [
+              { name: "Valid Item", documentUuid: "Compendium.mage-hand-press-dark-matter.equipment.Item.eqOk", description: "" },
+              { name: "Renamed Pack Item", documentUuid: "Compendium.mage-hand-press-dark-matter.items.Item.old123", description: "" },
+              { name: "Dead Actor Ref", documentUuid: "", description: "Spawns @UUID[Actor.DEAD99]{Ghost}" }
+            ]
+          };
+        default:
+          throw new Error(`Unexpected action: ${action}`);
+      }
+    }
+  };
+
+  const report = await auditWorld(mockClient, { repoRoot });
+  assert.equal(report.ok, false);
+  assert.equal(report.brokenUuids.length, 1);
+  assert.equal(report.brokenUuids[0].uuid, "Compendium.mage-hand-press-dark-matter.items.Item.legacyItem");
+  assert.match(report.brokenUuids[0].reason, /missing compendium pack/);
+  assert.equal(report.brokenRollTableResults.length, 2);
+  assert.ok(report.brokenRollTableResults.some((r) => r.uuid === "Compendium.mage-hand-press-dark-matter.items.Item.old123" && /missing compendium pack/.test(r.reason)));
+  assert.ok(report.brokenRollTableResults.some((r) => r.uuid === "Actor.DEAD99" && /missing live Actor/.test(r.reason)));
+});

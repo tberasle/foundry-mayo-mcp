@@ -23,6 +23,15 @@ function getSceneFogState(scene) {
   return scene.fog?.exploration ?? null;
 }
 
+function attachInitialLevels(scene, docClass, doc) {
+  if (!doc || typeof doc !== "object" || doc.levels !== undefined) return doc;
+  const supportsLevels = Boolean(docClass?.schema?.fields && "levels" in docClass.schema.fields);
+  if (supportsLevels && scene?.levels?.size && scene.initialLevel) {
+    return { ...doc, levels: [scene.initialLevel] };
+  }
+  return doc;
+}
+
 export const sceneHandlers = {
   "scenes.list": async ({ folderPath } = {}) => {
     let scenes = game.scenes.contents;
@@ -93,7 +102,8 @@ export const sceneHandlers = {
         y: t.y,
         width: t.width,
         height: t.height,
-        hidden: t.hidden
+        hidden: t.hidden,
+        level: t.level ?? null
       })),
       notes: s.notes.map((n) => ({
         id: n.id,
@@ -237,19 +247,19 @@ export const sceneHandlers = {
 
     if (Array.isArray(walls) && walls.length > 0) {
       const wallDocs = walls.map((w) => {
-        if (w.relativeToImage) {
-          return {
-            ...w,
-            relativeToImage: undefined,
-            c: [
-              Math.round(rect.sceneX + w.c[0]),
-              Math.round(rect.sceneY + w.c[1]),
-              Math.round(rect.sceneX + w.c[2]),
-              Math.round(rect.sceneY + w.c[3])
-            ]
-          };
-        }
-        return w;
+        const built = w.relativeToImage
+          ? {
+              ...w,
+              relativeToImage: undefined,
+              c: [
+                Math.round(rect.sceneX + w.c[0]),
+                Math.round(rect.sceneY + w.c[1]),
+                Math.round(rect.sceneX + w.c[2]),
+                Math.round(rect.sceneY + w.c[3])
+              ]
+            }
+          : w;
+        return attachInitialLevels(scene, globalThis.CONFIG?.Wall?.documentClass, built);
       });
       const createdWalls = await scene.createEmbeddedDocuments("Wall", wallDocs);
       wallsCreated = createdWalls.length;
@@ -257,15 +267,15 @@ export const sceneHandlers = {
 
     if (Array.isArray(lights) && lights.length > 0) {
       const lightDocs = lights.map((l) => {
-        if (l.relativeToImage) {
-          return {
-            ...l,
-            relativeToImage: undefined,
-            x: Math.round(rect.sceneX + l.x),
-            y: Math.round(rect.sceneY + l.y)
-          };
-        }
-        return l;
+        const built = l.relativeToImage
+          ? {
+              ...l,
+              relativeToImage: undefined,
+              x: Math.round(rect.sceneX + l.x),
+              y: Math.round(rect.sceneY + l.y)
+            }
+          : l;
+        return attachInitialLevels(scene, globalThis.CONFIG?.AmbientLight?.documentClass, built);
       });
       const createdLights = await scene.createEmbeddedDocuments("AmbientLight", lightDocs);
       lightsCreated = createdLights.length;
@@ -417,7 +427,7 @@ export const sceneHandlers = {
           polylines,
           defaultCoordMode: coordMode,
           resolvePoint: (pt) => resolveSceneCoordinates(scene, pt)
-        });
+        }).map((d) => attachInitialLevels(scene, globalThis.CONFIG?.Wall?.documentClass, d));
         const created = await scene.createEmbeddedDocuments("Wall", docs);
         const doorIds = created.filter((c) => (c.door ?? 0) > 0).map((c) => c.id);
         return {
@@ -431,7 +441,7 @@ export const sceneHandlers = {
           lights,
           defaultCoordMode: coordMode,
           resolvePoint: (pt) => resolveSceneCoordinates(scene, pt)
-        });
+        }).map((d) => attachInitialLevels(scene, globalThis.CONFIG?.AmbientLight?.documentClass, d));
         const created = await scene.createEmbeddedDocuments("AmbientLight", docs);
         return {
           count: created.length,
@@ -504,7 +514,7 @@ export const sceneHandlers = {
             y: s.y,
             coordMode: s.coordMode ?? "normalized"
           });
-          return {
+          return attachInitialLevels(scene, globalThis.CONFIG?.AmbientSound?.documentClass, {
             path: String(s.path),
             x: pos.x,
             y: pos.y,
@@ -516,8 +526,9 @@ export const sceneHandlers = {
             hidden: Boolean(s.hidden ?? false),
             ...(s.darkness && typeof s.darkness === "object" ? { darkness: s.darkness } : {}),
             ...(s.effects && typeof s.effects === "object" ? { effects: s.effects } : {}),
+            ...(Array.isArray(s.levels) ? { levels: s.levels } : {}),
             flags: mcpGeneratedFlags({ batch: s.batch ?? batch, source: s.source ?? source ?? "ambient-sound" })
-          };
+          });
         });
         const created = await scene.createEmbeddedDocuments("AmbientSound", docs);
         return {

@@ -37,6 +37,16 @@ export function registerCustomTools(server: McpServer, bridge: FoundryBridge) {
   );
 
   server.tool(
+    "foundry_delete_macro",
+    "Delete a Foundry Macro by ID or exact name.",
+    {
+      macroId: z.string().optional(),
+      macroName: z.string().optional()
+    },
+    async (params) => jsonResult(await bridge.request("macros.delete", params))
+  );
+
+  server.tool(
     "foundry_execute_script",
     "Execute a custom async JavaScript snippet inside the Foundry v14 GM session (receives args, game, canvas, foundry, ui, fromUuid). Requires 'Allow Custom Script Execution' to be enabled in Foundry Module Settings.",
     {

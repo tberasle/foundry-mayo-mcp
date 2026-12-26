@@ -90,6 +90,7 @@ export function formatAuditMarkdown(report) {
   const lines = [
     `## World Hygiene Sweep (${report.ok ? "CLEAN" : "ISSUES FOUND"})`,
     `- Broken journal \`@UUID\` links: **${report.brokenUuids.length}**`,
+    `- Broken RollTable results: **${report.brokenRollTableResults?.length ?? 0}**`,
     `- Broken Region teleport destinations: **${report.brokenRegions?.length ?? 0}**`,
     `- Scenes with \`navigation: true\`: **${report.pinnedNavScenes.length}**`,
     `- Empty sidebar folders: **${report.emptyFolders.length}**`,
@@ -105,6 +106,15 @@ export function formatAuditMarkdown(report) {
     }
     if (report.brokenUuids.length > 50) {
       lines.push(`- *...and ${report.brokenUuids.length - 50} more.*`);
+    }
+  }
+  if ((report.brokenRollTableResults?.length ?? 0) > 0) {
+    lines.push("", "### Broken RollTable Results");
+    for (const bt of report.brokenRollTableResults.slice(0, 50)) {
+      lines.push(`- **${bt.tableName}** / *${bt.resultName || "(unnamed)"}*: \`${bt.uuid}\` (${bt.reason})`);
+    }
+    if (report.brokenRollTableResults.length > 50) {
+      lines.push(`- *...and ${report.brokenRollTableResults.length - 50} more.*`);
     }
   }
   if ((report.brokenRegions?.length ?? 0) > 0) {
@@ -160,13 +170,14 @@ export async function auditWorld(client, opts = {}) {
   const concurrency = Math.max(1, Math.min(8, Number(opts.concurrency) || 4));
   const compIndex = loadCompendiumIndex(repoRoot);
 
-  const [scenesRaw, actorsRaw, journalsRaw, foldersRaw, tablesRaw, playlistsRaw] = await Promise.all([
+  const [scenesRaw, actorsRaw, journalsRaw, foldersRaw, tablesRaw, playlistsRaw, compendiumsRaw] = await Promise.all([
     client.request("scenes.list", {}),
     client.request("actors.list", { limit: 5000 }),
     client.request("journals.list", {}),
     client.request("folders.list", {}),
     client.request("rolltables.manage", { operation: "list" }),
-    client.request("playlists.manage", { operation: "list" })
+    client.request("playlists.manage", { operation: "list" }),
+    client.request("compendiums.list", {}).catch(() => null)
   ]);
 
   const scenes = Array.isArray(scenesRaw) ? scenesRaw : (scenesRaw?.scenes ?? []);
@@ -175,6 +186,10 @@ export async function auditWorld(client, opts = {}) {
   const folders = Array.isArray(foldersRaw) ? foldersRaw : (foldersRaw?.folders ?? []);
   const tables = Array.isArray(tablesRaw) ? tablesRaw : (tablesRaw?.tables ?? []);
   const playlists = Array.isArray(playlistsRaw) ? playlistsRaw : (playlistsRaw?.playlists ?? []);
+  const compendiums = Array.isArray(compendiumsRaw) ? compendiumsRaw : (compendiumsRaw?.compendiums ?? null);
+  const livePackIds = Array.isArray(compendiums)
+    ? new Set(compendiums.map((p) => p?.collection).filter(Boolean))
+    : null;
 
   const idSets = {
     Scene: new Set(scenes.map((s) => s.id).filter(Boolean)),
@@ -182,6 +197,30 @@ export async function auditWorld(client, opts = {}) {
     JournalEntry: new Set(journals.map((j) => j.id).filter(Boolean)),
     RollTable: new Set(tables.map((t) => t.id).filter(Boolean)),
     Playlist: new Set(playlists.map((p) => p.id).filter(Boolean))
+  };
+
+  const checkUuidRef = (uuid) => {
+    const clean = String(uuid ?? "").trim();
+    if (!clean) return null;
+    const wm = WORLD_UUID_RE.exec(clean);
+    if (wm) {
+      const [, docType, docId] = wm;
+      if (!idSets[docType]?.has(docId)) {
+        return `missing live ${docType}`;
+      }
+      return null;
+    }
+    const cm = COMP_UUID_RE.exec(clean);
+    if (cm) {
+      const packId = cm[1];
+      if (livePackIds && !livePackIds.has(packId)) {
+        return `missing compendium pack ${packId}`;
+      }
+      if (compIndex.exists && compIndex.indexedPacks.has(packId) && !compIndex.byUuid.has(clean)) {
+        return `missing in cached pack ${packId}`;
+      }
+    }
+    return null;
   };
 
   // 1. Scan all journals for broken @UUID references & duplicate page names
@@ -210,32 +249,15 @@ export async function auditWorld(client, opts = {}) {
       let m;
       while ((m = UUID_LINK_RE.exec(content)) !== null) {
         const uuid = m[1].trim();
-        const wm = WORLD_UUID_RE.exec(uuid);
-        if (wm) {
-          const [, docType, docId] = wm;
-          if (!idSets[docType]?.has(docId)) {
-            brokenUuids.push({
-              journalId: jSummary.id,
-              journalName: jSummary.name,
-              pageName: p.name ?? "",
-              uuid,
-              reason: `missing live ${docType}`
-            });
-          }
-          continue;
-        }
-        const cm = COMP_UUID_RE.exec(uuid);
-        if (cm && compIndex.exists) {
-          const packId = cm[1];
-          if (compIndex.indexedPacks.has(packId) && !compIndex.byUuid.has(uuid)) {
-            brokenUuids.push({
-              journalId: jSummary.id,
-              journalName: jSummary.name,
-              pageName: p.name ?? "",
-              uuid,
-              reason: `missing in cached pack ${packId}`
-            });
-          }
+        const reason = checkUuidRef(uuid);
+        if (reason) {
+          brokenUuids.push({
+            journalId: jSummary.id,
+            journalName: jSummary.name,
+            pageName: p.name ?? "",
+            uuid,
+            reason
+          });
         }
       }
     }
@@ -247,6 +269,46 @@ export async function auditWorld(client, opts = {}) {
           pageName: info.pageName,
           count: info.count
         });
+      }
+    }
+  });
+
+  // 1a. Scan all RollTables for broken documentUuid and @UUID description references
+  const brokenRollTableResults = [];
+  await runWithConcurrency(tables, concurrency, async (tSummary) => {
+    const full = await client.request("rolltables.manage", { operation: "get", tableId: tSummary.id }).catch(() => null);
+    for (const r of full?.results ?? []) {
+      const resultName = String(r?.name ?? "").trim();
+      if (typeof r?.documentUuid === "string" && r.documentUuid.trim()) {
+        const docUuid = r.documentUuid.trim();
+        const reason = checkUuidRef(docUuid);
+        if (reason) {
+          brokenRollTableResults.push({
+            tableId: tSummary.id,
+            tableName: tSummary.name,
+            resultName,
+            uuid: docUuid,
+            reason
+          });
+        }
+      }
+      const desc = typeof r?.description === "string" ? r.description : "";
+      if (desc.includes("@UUID[")) {
+        UUID_LINK_RE.lastIndex = 0;
+        let m;
+        while ((m = UUID_LINK_RE.exec(desc)) !== null) {
+          const uuid = m[1].trim();
+          const reason = checkUuidRef(uuid);
+          if (reason) {
+            brokenRollTableResults.push({
+              tableId: tSummary.id,
+              tableName: tSummary.name,
+              resultName,
+              uuid,
+              reason
+            });
+          }
+        }
       }
     }
   });
@@ -446,6 +508,7 @@ export async function auditWorld(client, opts = {}) {
 
   const ok =
     brokenUuids.length === 0 &&
+    brokenRollTableResults.length === 0 &&
     brokenRegions.length === 0 &&
     staleAtlasScenes.length === 0 &&
     staleManifests.length === 0 &&
@@ -464,6 +527,7 @@ export async function auditWorld(client, opts = {}) {
       playlists: playlists.length
     },
     brokenUuids,
+    brokenRollTableResults,
     brokenRegions,
     pinnedNavScenes,
     emptyFolders,

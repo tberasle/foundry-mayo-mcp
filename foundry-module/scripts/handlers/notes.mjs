@@ -158,6 +158,17 @@ export const noteHandlers = {
 
       const { icon, iconTint, iconSize } = resolveNotePreset(item, { defaultIcon, defaultIconSize });
 
+      const supportsNoteLevels = Boolean(
+        globalThis.CONFIG?.Note?.documentClass?.schema?.fields &&
+          "levels" in globalThis.CONFIG.Note.documentClass.schema.fields
+      );
+      const noteLevels =
+        Array.isArray(item.levels) && item.levels.length > 0
+          ? item.levels
+          : supportsNoteLevels && scene.levels?.size && scene.initialLevel
+            ? [scene.initialLevel]
+            : undefined;
+
       noteDocs.push({
         entryId,
         pageId,
@@ -172,6 +183,7 @@ export const noteHandlers = {
         fontSize: item.fontSize ?? defaultFontSize,
         textColor: item.textColor || "#FFFFFF",
         global: item.global ?? defaultGlobal,
+        ...(noteLevels ? { levels: noteLevels } : {}),
         flags: mcpGeneratedFlags({ batch, source: source ?? "map-note" })
       });
     }

@@ -58,6 +58,18 @@ export function registerRegionTools(server: McpServer, bridge: FoundryBridge) {
   );
 
   server.tool(
+    "foundry_update_region",
+    "Update an existing Scene Region's properties (name, color, visibility, shapes, levels, flags) and/or embedded RegionBehaviors.",
+    {
+      sceneId: z.string().optional().describe("Scene ID or name (defaults to active/viewed scene)"),
+      regionId: z.string().describe("Region ID to update"),
+      updates: z.record(z.unknown()).optional().describe("Region document update payload"),
+      behaviorUpdates: z.array(z.record(z.unknown())).optional().describe("Array of RegionBehavior update payloads (each must include _id)")
+    },
+    async (params) => jsonResult(await bridge.request("regions.update", params))
+  );
+
+  server.tool(
     "foundry_delete_region",
     "Delete one or more Scene Regions from a Foundry Scene.",
     {

@@ -110,7 +110,7 @@ const FRAGMENT_TEMPLATES = {
     type: "loot",
     folderPath: "Loot/Plot Clues",
     folderColor: "#0e7490",
-    img: "icons/commodities/tech/datapad-blue.webp",
+    img: "icons/commodities/tech/data-pad.webp",
     price: 0,
     weight: 0.2,
     rarity: "common",

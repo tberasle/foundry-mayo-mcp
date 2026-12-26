@@ -16,7 +16,8 @@ export const tokenHandlers = {
         height: t.height,
         disposition: t.disposition,
         hidden: t.hidden,
-        elevation: t.elevation
+        elevation: t.elevation,
+        level: t.level ?? null
       }))
     };
   },
