@@ -1,5 +1,5 @@
 import { getSystemAdapter } from "../adapters/index.mjs";
-import { mcpGeneratedFlags, normalizeDataPath, resolveOrCreateFolder } from "../utils.mjs";
+import { mcpGeneratedFlags, normalizeDataPath, resolveOrCreateFolder, resolveScene } from "../utils.mjs";
 import {
   formatCompendiumSummary,
   getByPath,
@@ -321,13 +321,33 @@ export const compendiumHandlers = {
         };
       }
       const existingDoc = await pack.getDocument(existingEntry._id);
-      if (existingDoc) {
+      if (existingDoc && existingDoc.type === actorData.type) {
+        const updatePayload = { ...actorData };
+        delete updatePayload.items;
+        await existingDoc.update(updatePayload);
+        const existingItems = Array.isArray(existingDoc.items?.contents)
+          ? existingDoc.items.contents
+          : Array.isArray(existingDoc.items)
+            ? existingDoc.items
+            : [];
+        const oldItemIds = existingItems.map((i) => i.id).filter(Boolean);
+        if (oldItemIds.length > 0) {
+          await existingDoc.deleteEmbeddedDocuments("Item", oldItemIds);
+        }
+        if (embeddedItems.length > 0) {
+          await existingDoc.createEmbeddedDocuments("Item", embeddedItems);
+        }
+        doc = existingDoc;
+        actionTaken = "updated";
+      } else if (existingDoc) {
         await existingDoc.delete();
         actionTaken = "replaced";
       }
     }
 
-    doc = await Actor.create(actorData, { pack: pack.collection });
+    if (!doc) {
+      doc = await Actor.create(actorData, { pack: pack.collection });
+    }
 
     return {
       action: actionTaken,
@@ -418,7 +438,14 @@ export const compendiumHandlers = {
     // Optional clickable dnd5e v5 activity (healing, save, attack, utility) built via adapter
     const adapter = getSystemAdapter();
     if (action && typeof adapter.buildItemsFromActions === "function") {
-      const built = adapter.buildItemsFromActions([{ ...action, name, descriptionHtml }]);
+      const built = adapter.buildItemsFromActions([
+        {
+          ...action,
+          name,
+          descriptionHtml,
+          itemType: type === "weapon" ? "weapon" : "feat"
+        }
+      ]);
       const first = built[0];
       if (first?.system?.activities) {
         sysData.activities = first.system.activities;
@@ -447,6 +474,7 @@ export const compendiumHandlers = {
       existingEntry = index.find((e) => e.name.toLowerCase() === String(name).toLowerCase());
     }
 
+    let doc;
     let actionTaken = "created";
     if (existingEntry) {
       if (!overwrite) {
@@ -459,13 +487,35 @@ export const compendiumHandlers = {
         };
       }
       const existingDoc = await pack.getDocument(existingEntry._id);
-      if (existingDoc) {
+      if (existingDoc && existingDoc.type === itemData.type) {
+        const updatePayload = foundry.utils.deepClone(itemData);
+        // Remove stale activity keys so overwrites never duplicate clickable Attack/Save/Heal buttons
+        if (updatePayload.system?.activities && typeof updatePayload.system.activities === "object") {
+          const prevActs = existingDoc.system?.activities;
+          const prevKeys =
+            prevActs instanceof Map || typeof prevActs?.keys === "function"
+              ? Array.from(prevActs.keys())
+              : prevActs && typeof prevActs === "object"
+                ? Object.keys(prevActs)
+                : [];
+          for (const oldKey of prevKeys) {
+            if (!(oldKey in updatePayload.system.activities)) {
+              updatePayload.system.activities[`-=${oldKey}`] = null;
+            }
+          }
+        }
+        await existingDoc.update(updatePayload);
+        doc = existingDoc;
+        actionTaken = "updated";
+      } else if (existingDoc) {
         await existingDoc.delete();
         actionTaken = "replaced";
       }
     }
 
-    const doc = await Item.create(itemData, { pack: pack.collection });
+    if (!doc) {
+      doc = await Item.create(itemData, { pack: pack.collection });
+    }
     return {
       action: actionTaken,
       id: doc.id,
@@ -475,6 +525,95 @@ export const compendiumHandlers = {
       packId: pack.collection,
       folderPath: folderPath ?? null,
       img: doc.img
+    };
+  },
+
+  "compendiums.upsert_scene": async ({
+    packId,
+    sceneId,
+    documentId,
+    name,
+    folderPath,
+    folderColor,
+    stripTokens = true,
+    stripNotes = false,
+    stripRegions = false,
+    overwrite = true,
+    batch,
+    source
+  } = {}) => {
+    const pack = resolvePack(packId);
+    if (pack.documentName !== "Scene") {
+      throw new Error(`Compendium "${pack.collection}" is of type "${pack.documentName}", expected "Scene".`);
+    }
+    if (pack.locked) {
+      throw new Error(`Compendium "${pack.collection}" is locked. Unlock it first or target a world compendium.`);
+    }
+    const scene = resolveScene(sceneId);
+
+    let folderId = null;
+    if (folderPath) {
+      const folder = await resolveOrCreateCompendiumFolder(pack, folderPath, {
+        color: folderColor,
+        createMissing: true
+      });
+      folderId = folder?.id ?? null;
+    }
+
+    const sceneData = foundry.utils.deepClone(scene.toObject());
+    delete sceneData._id;
+    sceneData.name = String(name || scene.name);
+    sceneData.active = false;
+    sceneData.navigation = false;
+    sceneData.folder = folderId;
+    if (stripTokens) sceneData.tokens = [];
+    if (stripNotes) sceneData.notes = [];
+    if (stripRegions) sceneData.regions = [];
+    sceneData.flags = foundry.utils.mergeObject(
+      sceneData.flags ?? {},
+      mcpGeneratedFlags({ batch, source: source || "compendium-scene" }),
+      { inplace: false }
+    );
+
+    const index = await pack.getIndex();
+    let existingEntry = documentId ? index.get(documentId) : null;
+    if (!existingEntry) {
+      existingEntry = index.find((e) => e.name.toLowerCase() === sceneData.name.toLowerCase());
+    }
+
+    let actionTaken = "created";
+    let doc;
+    if (existingEntry) {
+      if (!overwrite) {
+        return {
+          action: "skipped",
+          id: existingEntry._id,
+          uuid: existingEntry.uuid ?? `Compendium.${pack.collection}.Scene.${existingEntry._id}`,
+          name: existingEntry.name,
+          packId: pack.collection
+        };
+      }
+      const existingDoc = await pack.getDocument(existingEntry._id);
+      if (existingDoc) {
+        await existingDoc.delete();
+      }
+      sceneData._id = existingEntry._id;
+      doc = await Scene.create(sceneData, { pack: pack.collection, keepId: true });
+      actionTaken = "updated";
+    } else {
+      doc = await Scene.create(sceneData, { pack: pack.collection });
+    }
+
+    return {
+      action: actionTaken,
+      id: doc.id,
+      uuid: doc.uuid,
+      name: doc.name,
+      packId: pack.collection,
+      folderPath: folderPath ?? null,
+      wallCount: doc.walls?.size ?? sceneData.walls?.length ?? 0,
+      lightCount: doc.lights?.size ?? sceneData.lights?.length ?? 0,
+      soundCount: doc.sounds?.size ?? sceneData.sounds?.length ?? 0
     };
   },
 
@@ -490,7 +629,7 @@ export const compendiumHandlers = {
     return { deleted: true, packId: pack.collection, id: documentId, name };
   },
 
-  "compendiums.import": async ({ uuid, packId, documentId, folderPath } = {}) => {
+  "compendiums.import": async ({ uuid, packId, documentId, folderPath, batch, source } = {}) => {
     let doc = null;
     if (uuid) {
       doc = await fromUuid(uuid);
@@ -503,7 +642,7 @@ export const compendiumHandlers = {
     const docType = doc.documentName;
     let folderId = null;
     if (folderPath) {
-      const folder = await resolveOrCreateFolder(folderPath, docType, { createMissing: true });
+      const folder = await resolveOrCreateFolder(folderPath, docType, { createMissing: true, batch, source });
       folderId = folder?.id ?? null;
     }
 
@@ -513,6 +652,13 @@ export const compendiumHandlers = {
     const data = doc.toObject();
     delete data._id;
     if (folderId) data.folder = folderId;
+    if (batch !== undefined || source !== undefined) {
+      data.flags = foundry.utils.mergeObject(
+        data.flags ?? {},
+        mcpGeneratedFlags({ batch, source: source ?? "compendium-import" }),
+        { inplace: false }
+      );
+    }
 
     const imported = await collection.documentClass.create(data);
     return {

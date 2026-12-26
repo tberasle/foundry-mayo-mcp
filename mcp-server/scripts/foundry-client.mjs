@@ -19,6 +19,15 @@ import { getImageDimensions, guessMimeType } from "../dist/image-utils.js";
 const MAX_PAYLOAD_BYTES = 64 * 1024 * 1024;
 const DEFAULT_CONNECT_TIMEOUT_MS = 8000;
 
+export function isTransientBridgeError(err) {
+  const msg = String(err?.message ?? err ?? "").toLowerCase();
+  return /(timed out|\b502\b|\b503\b|\b504\b|econnreset|etimedout|socket hang up|failed to fetch|network)/.test(msg);
+}
+
+function sleepMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 export class FoundryProxyClient {
   constructor(opts = {}) {
     this.config = opts.config ?? loadOrCreateConfig();
@@ -178,7 +187,10 @@ export class FoundryProxyClient {
     });
   }
 
-  async uploadFile(localFilePath, { targetDir, filename } = {}) {
+  async uploadFile(
+    localFilePath,
+    { targetDir, filename, maxRetries = 2, retryBaseDelayMs = 500 } = {}
+  ) {
     if (!fs.existsSync(localFilePath)) {
       throw new Error(`Local file not found for upload: "${localFilePath}"`);
     }
@@ -187,18 +199,34 @@ export class FoundryProxyClient {
     const mimeType = guessMimeType(outName);
     const dimensions = getImageDimensions(buf);
     const destDir = targetDir || `${this.config.defaultUploadDir || "assets/foundry-mayo-mcp"}/uploads`;
-
-    const uploaded = await this.request("files.upload", {
+    const payload = {
       base64Data: buf.toString("base64"),
       filename: outName,
       mimeType,
       targetDir: destDir
-    });
-
-    return {
-      ...uploaded,
-      dimensions
     };
+
+    const retries = Math.max(0, Number(maxRetries) || 0);
+    const baseDelay = Math.max(0, Number(retryBaseDelayMs) || 0);
+    let lastErr;
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      try {
+        const uploaded = await this.request("files.upload", payload);
+        return {
+          ...uploaded,
+          dimensions
+        };
+      } catch (err) {
+        lastErr = err;
+        if (attempt >= retries || !isTransientBridgeError(err)) {
+          throw err;
+        }
+        if (baseDelay > 0) {
+          await sleepMs(baseDelay * 2 ** attempt);
+        }
+      }
+    }
+    throw lastErr;
   }
 
   async close() {

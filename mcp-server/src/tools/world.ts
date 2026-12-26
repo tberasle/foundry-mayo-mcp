@@ -122,9 +122,9 @@ export function registerWorldTools(server: McpServer, bridge: FoundryBridge) {
     "Audit and list all Foundry documents tagged as MCP-generated (flags['foundry-mayo-mcp'].generated = true) across the World and unlocked World Compendiums (Actors, Items/Loot, RollTables, Playlists, Scenes, Journals, Macros, Folders), leaving human-created content untouched.",
     {
       types: z
-        .array(z.enum(["Scene", "Actor", "Item", "JournalEntry", "RollTable", "Playlist", "Macro", "Folder"]))
+        .array(z.enum(["Scene", "Actor", "Item", "JournalEntry", "RollTable", "Playlist", "Macro", "Folder", "Region"]))
         .optional()
-        .describe("Optional document types to scan (defaults to all)"),
+        .describe("Optional document types to scan (defaults to all; Regions are scanned when batch is set or 'Region' is listed)"),
       batch: z.string().optional().describe("Optional batch tag filter (e.g., 'system-sirocco-reach' or 'darkmatter-5e-v1')"),
       packId: z.string().optional().describe("Optional single world Compendium pack ID or label to inspect"),
       includeCompendiums: z
@@ -139,7 +139,7 @@ export function registerWorldTools(server: McpServer, bridge: FoundryBridge) {
     "foundry_cleanup_generated",
     "Safely preview (dryRun: true default) or delete ONLY MCP-generated documents tagged with flags['foundry-mayo-mcp'].generated = true across World documents and unlocked World Compendiums (including generated Loot items, Actors, RollTables, Playlists, Scenes, Journals, Folders). Never touches human-entered content.",
     {
-      types: z.array(z.enum(["Scene", "Actor", "Item", "JournalEntry", "RollTable", "Playlist", "Macro", "Folder"])).optional(),
+      types: z.array(z.enum(["Scene", "Actor", "Item", "JournalEntry", "RollTable", "Playlist", "Macro", "Folder", "Region"])).optional(),
       batch: z.string().optional().describe("Optional batch tag filter so you can revert a single generation batch end-to-end"),
       packId: z.string().optional().describe("Optional single world Compendium pack ID or label"),
       includeCompendiums: z

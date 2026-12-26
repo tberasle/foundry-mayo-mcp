@@ -48,6 +48,8 @@ export function registerSceneTools(server: McpServer, bridge: FoundryBridge, def
       weather: z.string().optional().describe("Optional Foundry weather effect ID (e.g., 'leaves', 'rain', 'rainStorm', 'snow', 'blizzard', 'fog', 'autumnLeaves')"),
       playlistId: z.string().optional().describe("Optional Playlist ID to auto-play on this scene"),
       playlistSoundId: z.string().optional().describe("Optional PlaylistSound ID inside playlistId"),
+      journalId: z.string().optional().describe("Optional JournalEntry ID linked as the scene's Journal Notes"),
+      journalEntryPageId: z.string().optional().describe("Optional JournalEntryPage ID opened by default for the scene's Journal Notes"),
       batch: z.string().optional().describe("Optional MCP provenance batch tag"),
       source: z.string().optional().describe("Optional MCP provenance source tag"),
       templateScene: z.string().optional().describe("Optional existing scene ID or name to copy base settings from")
@@ -55,6 +57,13 @@ export function registerSceneTools(server: McpServer, bridge: FoundryBridge, def
     async ({ localFilePath, uploadDir, filename, ...sceneOpts }) => {
       if (!fs.existsSync(localFilePath)) {
         throw new Error(`Local map file not found: "${localFilePath}"`);
+      }
+      const stat = fs.statSync(localFilePath);
+      const maxRawBytes = 45 * 1024 * 1024;
+      if (stat.size > maxRawBytes) {
+        throw new Error(
+          `Map file "${localFilePath}" is ${(stat.size / (1024 * 1024)).toFixed(1)} MB; maximum raw upload size is 45 MB (base64 overhead must stay under the 64 MB WebSocket limit).`
+        );
       }
       const buf = fs.readFileSync(localFilePath);
       const outName = filename || path.basename(localFilePath);
@@ -148,6 +157,8 @@ export function registerSceneTools(server: McpServer, bridge: FoundryBridge, def
       weather: z.string().optional(),
       playlistId: z.string().optional(),
       playlistSoundId: z.string().optional(),
+      journalId: z.string().optional(),
+      journalEntryPageId: z.string().optional(),
       batch: z.string().optional(),
       source: z.string().optional(),
       folderPath: z.string().optional(),
@@ -162,7 +173,7 @@ export function registerSceneTools(server: McpServer, bridge: FoundryBridge, def
     {
       sceneId: z.string().optional().describe("Scene ID or name (defaults to active/viewed scene)"),
       folderPath: z.string().optional().describe("Optional new sidebar folder path"),
-      updates: z.record(z.unknown()).describe("Foundry Scene update object (e.g., { name, navigation, 'grid.size': 100 })")
+      updates: z.record(z.unknown()).describe("Foundry Scene update object (e.g., { name, navigation, 'grid.size': 100, journal, journalEntryPage })")
     },
     async (params) => jsonResult(await bridge.request("scenes.update", params))
   );

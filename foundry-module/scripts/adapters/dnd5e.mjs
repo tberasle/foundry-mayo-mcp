@@ -247,11 +247,11 @@ export class Dnd5eSystemAdapter extends BaseSystemAdapter {
       if (typeof shorthand.hp === "number") {
         out.attributes.hp = { value: shorthand.hp, max: shorthand.hp };
       } else if (typeof shorthand.hp === "object") {
-        out.attributes.hp = {
-          value: shorthand.hp.value ?? shorthand.hp.max ?? 10,
-          max: shorthand.hp.max ?? shorthand.hp.value ?? 10,
-          formula: shorthand.hp.formula ?? ""
-        };
+        const hpOut = {};
+        if (shorthand.hp.value !== undefined) hpOut.value = shorthand.hp.value;
+        if (shorthand.hp.max !== undefined) hpOut.max = shorthand.hp.max;
+        if (shorthand.hp.formula !== undefined) hpOut.formula = shorthand.hp.formula;
+        out.attributes.hp = hpOut;
       }
     }
 
@@ -555,7 +555,9 @@ export class Dnd5eSystemAdapter extends BaseSystemAdapter {
 
       if (kind === "heal") {
         const actId = foundry.utils.randomID();
-        const healSpec = parseDamagePart(spec.healing ?? spec.damage ?? { number: 2, denomination: 6, type: "healing" });
+        const rawHeal = spec.healing ?? spec.damage ?? { number: 2, denomination: 6, type: "healing" };
+        const healEntry = Array.isArray(rawHeal) ? rawHeal[0] : rawHeal;
+        const healSpec = parseDamagePart(healEntry ?? { number: 2, denomination: 6, type: "healing" });
         if (healSpec && (!healSpec.types || healSpec.types.length === 0)) {
           healSpec.types = ["healing"];
         }
@@ -622,6 +624,11 @@ export class Dnd5eSystemAdapter extends BaseSystemAdapter {
     const data = super.buildActorData(params);
     if (params.shorthand) {
       const mapped = this._applyShorthand({}, params.shorthand);
+      if (mapped.attributes?.hp && typeof mapped.attributes.hp === "object") {
+        const hp = mapped.attributes.hp;
+        if (hp.value === undefined && hp.max !== undefined) hp.value = hp.max;
+        if (hp.max === undefined && hp.value !== undefined) hp.max = hp.value;
+      }
       data.system = foundry.utils.mergeObject(mapped, data.system ?? {}, { inplace: false });
     }
     return data;

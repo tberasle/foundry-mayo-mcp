@@ -1,4 +1,5 @@
 import { getFolderPath, MODULE_ID } from "./utils.mjs";
+import { parseSinceMs } from "./formatters.mjs";
 
 const SETTING_LOG = "sessionActivityLog";
 const SETTING_MAX = "sessionLogMaxEntries";
@@ -9,8 +10,19 @@ const FLUSH_DEBOUNCE_MS = 400;
 
 let pendingEvents = [];
 let flushTimer = null;
-let flushing = false;
+let flushPromise = null;
 let lastActiveScene = null;
+const actorSnapshots = new Map();
+
+function snapshotActor(actor) {
+  if (!actor?.id) return;
+  const currency = actor.system?.currency ? foundry.utils.deepClone(actor.system.currency) : {};
+  const hpRaw = actor.system?.attributes?.hp?.value;
+  actorSnapshots.set(actor.id, {
+    currency,
+    hp: typeof hpRaw === "number" ? hpRaw : Number(hpRaw ?? 0)
+  });
+}
 
 function isPrimaryGM() {
   if (!game.user?.isGM) return false;
@@ -69,27 +81,30 @@ function readStoredLog() {
 }
 
 async function flushQueue() {
-  if (flushing || pendingEvents.length === 0) return;
+  if (flushPromise) return flushPromise;
+  if (pendingEvents.length === 0) return;
   if (!isPrimaryGM()) {
     pendingEvents = [];
     return;
   }
-  flushing = true;
   const batch = pendingEvents.splice(0, pendingEvents.length);
-  try {
-    const existing = readStoredLog();
-    const max = getMaxEntries();
-    const merged = existing.concat(batch);
-    const trimmed = merged.length > max ? merged.slice(merged.length - max) : merged;
-    await game.settings.set(MODULE_ID, SETTING_LOG, trimmed);
-  } catch (err) {
-    console.warn(`[${MODULE_ID}] Failed to flush session activity log:`, err);
-  } finally {
-    flushing = false;
-    if (pendingEvents.length > 0) {
-      scheduleFlush();
+  flushPromise = (async () => {
+    try {
+      const existing = readStoredLog();
+      const max = getMaxEntries();
+      const merged = existing.concat(batch);
+      const trimmed = merged.length > max ? merged.slice(merged.length - max) : merged;
+      await game.settings.set(MODULE_ID, SETTING_LOG, trimmed);
+    } catch (err) {
+      console.warn(`[${MODULE_ID}] Failed to flush session activity log:`, err);
+    } finally {
+      flushPromise = null;
+      if (pendingEvents.length > 0) {
+        scheduleFlush();
+      }
     }
-  }
+  })();
+  return flushPromise;
 }
 
 function scheduleFlush() {
@@ -123,11 +138,17 @@ export function recordSessionEvent(type, data = {}) {
 }
 
 export async function flushSessionLogNow() {
-  if (flushTimer) {
-    clearTimeout(flushTimer);
-    flushTimer = null;
+  while (flushPromise || pendingEvents.length > 0) {
+    if (flushTimer) {
+      clearTimeout(flushTimer);
+      flushTimer = null;
+    }
+    if (flushPromise) {
+      await flushPromise;
+    } else if (pendingEvents.length > 0) {
+      await flushQueue();
+    }
   }
-  await flushQueue();
 }
 
 export async function getSessionLogEntries({
@@ -142,14 +163,14 @@ export async function getSessionLogEntries({
   let filtered = all;
 
   if (since !== undefined && since !== null && String(since).trim() !== "") {
-    const sinceMs = typeof since === "number" ? since : Date.parse(String(since));
+    const sinceMs = parseSinceMs(since);
     if (Number.isFinite(sinceMs)) {
       filtered = filtered.filter((e) => Number(e.ts) >= sinceMs);
     }
   }
 
   if (until !== undefined && until !== null && String(until).trim() !== "") {
-    const untilMs = typeof until === "number" ? until : Date.parse(String(until));
+    const untilMs = parseSinceMs(until);
     if (Number.isFinite(untilMs)) {
       filtered = filtered.filter((e) => Number(e.ts) <= untilMs);
     }
@@ -301,6 +322,13 @@ export function registerSessionLogHooks() {
   if (initialActive) {
     lastActiveScene = { id: initialActive.id, name: initialActive.name };
   }
+  for (const a of game.actors?.contents ?? []) {
+    snapshotActor(a);
+  }
+  Hooks.on("createActor", (actor) => snapshotActor(actor));
+  Hooks.on("deleteActor", (actor) => {
+    if (actor?.id) actorSnapshots.delete(actor.id);
+  });
 
   // 1. Scene activation tracking (scene-to-scene traversal timeline)
   Hooks.on("updateScene", (scene, changes) => {
@@ -405,10 +433,15 @@ export function registerSessionLogHooks() {
   });
 
   Hooks.on("updateActor", (actor, changes, options) => {
-    if (!isPrimaryGM() || !isLoggingEnabled()) return;
+    if (!isPrimaryGM() || !isLoggingEnabled()) {
+      snapshotActor(actor);
+      return;
+    }
+
+    const snap = actorSnapshots.get(actor.id);
 
     if (changes?.system?.currency && isTrackedPartyActor(actor)) {
-      const prev = options?.__mayoPrevCurrency ?? {};
+      const prev = options?.__mayoPrevCurrency ?? snap?.currency ?? {};
       const curr = actor.system?.currency ?? {};
       const delta = {};
       for (const key of Object.keys(changes.system.currency)) {
@@ -430,7 +463,7 @@ export function registerSessionLogHooks() {
     }
 
     const newHp = changes?.system?.attributes?.hp?.value;
-    const prevHp = options?.__mayoPrevHp;
+    const prevHp = options?.__mayoPrevHp ?? snap?.hp;
     if (typeof newHp === "number" && newHp <= 0 && typeof prevHp === "number" && prevHp > 0) {
       recordSessionEvent("combat.zero_hp", {
         actorId: actor.id,
@@ -439,6 +472,8 @@ export function registerSessionLogHooks() {
         summary: `${actor.name} dropped to 0 HP`
       });
     }
+
+    snapshotActor(actor);
   });
 
   // 5. RollTable draws (captures Void-Jump encounter & rumor rolls automatically)

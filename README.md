@@ -76,7 +76,7 @@ Then inside your world:
 | **Auto Map Notes** | `foundry_place_map_notes`, `foundry_list_map_notes`, `foundry_update_map_note`, `foundry_delete_map_note` |
 | **Journals** | `foundry_list_journals`, `foundry_get_journal`, `foundry_search_journals`, `foundry_create_journal`, `foundry_upsert_journal_page`, `foundry_delete_journal`, `foundry_show_journal` |
 | **Actors & Tokens** | `foundry_list_actors`, `foundry_get_actor`, `foundry_search_actors`, `foundry_create_actor`, `foundry_update_actor`, `foundry_delete_actor`, `foundry_manage_actor_items`, `foundry_list_tokens`, `foundry_place_tokens`, `foundry_move_token`, `foundry_update_token`, `foundry_delete_token` |
-| **Compendiums** | `foundry_list_compendiums`, `foundry_search_compendium`, `foundry_get_compendium_document`, `foundry_create_compendium`, `foundry_upsert_compendium_actor`, `foundry_upsert_compendium_item`, `foundry_delete_compendium_document`, `foundry_import_from_compendium` |
+| **Compendiums** | `foundry_list_compendiums`, `foundry_search_compendium`, `foundry_get_compendium_document`, `foundry_create_compendium`, `foundry_upsert_compendium_actor`, `foundry_upsert_compendium_item`, `foundry_upsert_compendium_scene`, `foundry_delete_compendium_document`, `foundry_import_from_compendium` |
 | **Custom / Extensible** | `foundry_list_macros`, `foundry_run_macro`, `foundry_create_macro`, `foundry_execute_script` |
 
 ### Campaign Content Factory (Local CLI Pipeline)
@@ -85,10 +85,18 @@ Deterministic, campaign-agnostic Node CLI scripts under `mcp-server/scripts/` ta
 | Script | Purpose |
 | :--- | :--- |
 | `mcp-server/scripts/foundry-client.mjs` | Shared WS proxy client + file upload helper (`--status` smoke check) |
-| `mcp-server/scripts/factory/validate-blueprint.mjs` | Pre-flight schema & convention linter (≤4-level folders, `0..1` coords, token spacing, zero-dark-pocket lights, presets, audio catalogs, `@REF`/`$ref`, link reachability, assets, `sector.json`) |
-| `mcp-server/scripts/factory/build-review.mjs` | Generates `README.md`, per-map `.md` pages, and staged `<artifactDir>/*_review.md` carousel |
-| `mcp-server/scripts/factory/apply-blueprint.mjs` | Compiles validated specs to Foundry (`--dry-run` or live) with automatic `@REF` → `@UUID` resolution, `batch` provenance, manifest sync, and optional sector tie-in |
-| `mcp-server/scripts/factory/collect-session.mjs` | One-shot post-session telemetry bundler (`world.status`, `world.session_log`, `world.list_changed`, `chat.list`, PC + Party Ship state, query CLI summaries, modified local files) |
+| `mcp-server/scripts/query-compendium.mjs` | Cached offline compendium query CLI (`refresh` / `summary` / `search` against `campaign-notes/compendium-index.json`, incl. Dark Matter spells & items; auto-updated on upsert) |
+| `mcp-server/scripts/factory/assemble-spec.mjs` | Composable fragment assembler merging lightweight root specs with `parts/{scenes,actors,loot,journals,rollTables}/*.json` |
+| `mcp-server/scripts/factory/validate-blueprint.mjs` | Pre-flight schema & convention linter (`--fragment` for standalone subagent checks; checks ≤4-level folders, `0..1` coords, token spacing + wall clearance, zero-dark-pocket + anti-washout lights, offline compendium UUIDs, Maw Portal enforcement, presets, audio catalogs, `@REF`/`$ref`, link reachability, assets, `sector.json`) |
+| `mcp-server/scripts/factory/build-review.mjs` | Generates `README.md`, per-map `.md` pages, and staged `<artifactDir>/*_review.md` carousel (including GM secret-star overlay & Visual QA overlays via `render-qa-overlay.ps1`) |
+| `mcp-server/scripts/factory/render-qa-overlay.ps1` | Zero-dependency Windows `System.Drawing` renderer producing non-destructive QA overlay JPEGs (walls/doors, light radii, tokens, notes, start area, teleport regions) and `-GridOnly` / `-ShowGrid` pre-trace `0.0–1.0` coordinate ruler grids |
+| `mcp-server/scripts/factory/apply-blueprint.mjs` | Compiles validated specs (`star-system`, `ship-interior`, `sector`) to Foundry (`--dry-run`, `--sync`, `--only <targets>`, `--concurrency <1..6>`) with SHA-256 upload skip, 2-pass `@REF` → `@UUID` resolution, outdoor light scaling, `batch` provenance (incl. folders & regions), manifest + `verse-atlas.json` + local compendium cache sync |
+| `mcp-server/scripts/factory/collect-session.mjs` | One-shot post-session telemetry bundler (`world.status`, `world.session_log`, `world.list_changed`, `chat.list`, PC + Party Ship state, query CLI summaries, modified local files, optional `--hygiene`) |
+| `mcp-server/scripts/factory/apply-session-updates.mjs` | Deterministic post-session Phase 4 applier (`--dry-run` / live for journal pages, token edits, actor updates, `sectorReveals` + starmap re-render, `campaign-graph.json` sync, and session marker) |
+| `mcp-server/scripts/factory/pull-scene.mjs` | Round-trip scene exporter pulling live normalized walls, lights, tokens, notes, and sounds back into blueprint scene fragments (`--merge` preserves existing metadata) |
+| `mcp-server/scripts/factory/audit-world.mjs` | Read-only Phase 5 world hygiene sweep (broken `@UUID` links, broken Region teleports, `navigation: true` scenes, empty folders, duplicate journal pages, stale `verse-atlas.json`/manifest IDs, local graph/sector validators) |
+| `mcp-server/scripts/factory/audit-sector.mjs` | Read-only sector post-processing audit & compact corpus extractor (star↔manifest sync, leaked draft star IDs, duplicate custom NPCs, missing `@UUID` cross-links, spoiler leaks, graph/atlas drift, live traversal checks, UUID cheat-sheet) |
+| `mcp-server/scripts/factory/apply-sector-postprocess.mjs` | Deterministic, idempotent sector post-processing applier (`--dry-run` / live for GM-only Quest & Arc Compendium + `quest-compendium.md` mirror, journal pages with `{{QUEST_COMPENDIUM_UUID}}`, map notes, region links/deletes, scene/actor/RollTable updates, `sector.json` patch + rollback, `campaign-graph.json` sync) |
 
 Run unit tests with:
 ```powershell

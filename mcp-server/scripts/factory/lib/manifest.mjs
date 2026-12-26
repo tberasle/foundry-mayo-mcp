@@ -3,8 +3,14 @@
  *  - campaign-notes/systems/<slug>.json (schemaVersion 2)
  *  - campaign-notes/ship-interiors/<manufacturerSlug>/<slug>/manifest.json
  */
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+
+export function hashFileSha256(filePath) {
+  const buf = fs.readFileSync(filePath);
+  return crypto.createHash("sha256").update(buf).digest("hex");
+}
 
 export function toPosixPath(p) {
   return String(p ?? "").replace(/\\/g, "/");
@@ -22,12 +28,19 @@ export function getOutputDir(spec, repoRoot) {
     const mfgSlug = spec.ship?.manufacturerSlug || slugify(spec.ship?.manufacturer || "miscellaneous");
     return path.join(repoRoot, "campaign-notes", "ship-interiors", mfgSlug, spec.slug);
   }
+  if (spec.kind === "sector") {
+    const secSlug = spec.sectorMeta?.sectorSlug || spec.slug;
+    return path.join(repoRoot, "campaign-notes", "sectors", secSlug);
+  }
   return path.join(repoRoot, "campaign-notes", "systems", spec.slug);
 }
 
 export function getManifestPath(spec, repoRoot) {
   if (spec.kind === "ship-interior") {
     return path.join(getOutputDir(spec, repoRoot), "manifest.json");
+  }
+  if (spec.kind === "sector") {
+    return path.join(getOutputDir(spec, repoRoot), "sector.json");
   }
   return path.join(repoRoot, "campaign-notes", "systems", `${spec.slug}.json`);
 }
@@ -52,7 +65,19 @@ export function readExistingManifest(manifestPath) {
 
 export function writeJsonAtomic(filePath, data) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(filePath, JSON.stringify(data, null, 2) + "\n", "utf8");
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  const content = JSON.stringify(data, null, 2) + "\n";
+  try {
+    fs.writeFileSync(tmpPath, content, "utf8");
+    fs.renameSync(tmpPath, filePath);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      // ignore cleanup error
+    }
+    throw err;
+  }
 }
 
 export function buildSystemManifest(spec, buildState, existing = null) {
@@ -74,6 +99,7 @@ export function buildSystemManifest(spec, buildState, existing = null) {
     createdAt: existing?.createdAt ?? now,
     updatedAt: now,
     playlistId: buildState.playlist?.id ?? null,
+    fileHashes: buildState.fileHashes ?? existing?.fileHashes ?? {},
     folders: buildState.folders,
     scenes: buildState.scenes,
     journals: buildState.journals,
@@ -84,7 +110,7 @@ export function buildSystemManifest(spec, buildState, existing = null) {
   };
 }
 
-export function buildShipManifest(spec, buildState) {
+export function buildShipManifest(spec, buildState, existing = null) {
   return {
     shipName: spec.name,
     manufacturer: spec.ship?.manufacturer ?? "Miscellaneous",
@@ -97,10 +123,13 @@ export function buildShipManifest(spec, buildState) {
     rootFolder: spec.rootFolder,
     updatedAt: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
     playlistId: buildState.playlist?.id ?? null,
+    fileHashes: buildState.fileHashes ?? existing?.fileHashes ?? {},
     decks: buildState.scenes.map((s, idx) => ({
       deckNumber: s.deckNumber ?? idx + 1,
+      ...(s.key ? { key: s.key } : {}),
       name: s.name,
       sceneId: s.id,
+      compendiumSceneUuid: s.compendiumSceneUuid ?? "",
       tier: s.tier,
       folderPath: s.folderPath,
       localMapPath: toPosixPath(s.localMapPath),
@@ -123,13 +152,62 @@ export function buildShipManifest(spec, buildState) {
   };
 }
 
+export function buildSectorManifest(spec, buildState, existing = null) {
+  const base = existing && typeof existing === "object" ? { ...existing } : {
+    sectorCode: spec.sectorMeta?.sectorCode ?? "",
+    sectorName: spec.name,
+    slug: spec.sectorMeta?.sectorSlug || spec.slug,
+    stars: [],
+    borderGates: [],
+    lanes: [],
+    factions: []
+  };
+
+  const chartScene = buildState.scenes.find((s) => s.role === "sector-chart") ?? buildState.scenes[0] ?? null;
+  const atlasJournal = buildState.journals.find((j) => j.role === "atlas" || /atlas/i.test(j.name)) ?? null;
+  const handoutJournal = buildState.journals.find((j) => j.role === "handout" || /handout|astrogation/i.test(j.name)) ?? null;
+  const notesJournal = buildState.journals.find((j) => j.role === "notes") ?? null;
+
+  base.foundry = {
+    ...(base.foundry ?? {}),
+    folderPath: spec.rootFolder,
+    sceneId: chartScene?.id ?? base.foundry?.sceneId ?? null,
+    atlasJournalId: atlasJournal?.id ?? base.foundry?.atlasJournalId ?? null,
+    handoutJournalId: handoutJournal?.id ?? base.foundry?.handoutJournalId ?? null,
+    mapNotesJournalId: notesJournal?.id ?? base.foundry?.mapNotesJournalId ?? null,
+    rollTableIds:
+      buildState.rollTables.length > 0
+        ? buildState.rollTables.map((rt) => rt.id)
+        : (base.foundry?.rollTableIds ?? []),
+    playlistId: buildState.playlist?.id ?? base.foundry?.playlistId ?? null,
+    fileHashes: buildState.fileHashes ?? base.foundry?.fileHashes ?? {}
+  };
+
+  if (Array.isArray(base.borderGates) && buildState.links.length > 0) {
+    base.borderGates = base.borderGates.map((gate) => {
+      const code = String(gate?.targetSectorCode ?? "").toUpperCase();
+      const matched = buildState.links.find((l) => {
+        if (l.borderGateId && l.borderGateId === gate.id) return true;
+        if (code && l.fromName && l.fromName.toUpperCase().includes(code)) return true;
+        return false;
+      });
+      if (!matched) return gate;
+      return { ...gate, targetSceneId: matched.toSceneId };
+    });
+  }
+
+  return base;
+}
+
 export function writeManifest(spec, buildState, repoRoot) {
   const manifestPath = getManifestPath(spec, repoRoot);
   const existing = readExistingManifest(manifestPath);
   const data =
     spec.kind === "ship-interior"
-      ? buildShipManifest(spec, buildState)
-      : buildSystemManifest(spec, buildState, existing);
+      ? buildShipManifest(spec, buildState, existing)
+      : spec.kind === "sector"
+        ? buildSectorManifest(spec, buildState, existing)
+        : buildSystemManifest(spec, buildState, existing);
   writeJsonAtomic(manifestPath, data);
   return { manifestPath, data };
 }

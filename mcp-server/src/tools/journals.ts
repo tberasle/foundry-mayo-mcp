@@ -46,7 +46,8 @@ export function registerJournalTools(server: McpServer, bridge: FoundryBridge) {
             type: z.enum(["text", "image"]).optional().describe("Page type (default 'text')"),
             content: z.string().optional().describe("Page content in Markdown or HTML"),
             src: z.string().optional().describe("Image path in Foundry Data/ when type='image'"),
-            caption: z.string().optional()
+            caption: z.string().optional(),
+            sort: z.number().int().optional().describe("Optional page sort order (e.g., 0 to pin at top)")
           })
         )
         .optional(),
@@ -59,7 +60,8 @@ export function registerJournalTools(server: McpServer, bridge: FoundryBridge) {
         type: p.type ?? "text",
         contentHtml: p.content ? markdownToFoundryHtml(p.content) : "",
         src: p.src,
-        caption: p.caption
+        caption: p.caption,
+        ...(p.sort !== undefined ? { sort: p.sort } : {})
       }));
       return jsonResult(await bridge.request("journals.create", { ...rest, pages: preparedPages }));
     }
@@ -74,13 +76,35 @@ export function registerJournalTools(server: McpServer, bridge: FoundryBridge) {
       pageName: z.string().describe("Page name (matched if pageId omitted; created if not found)"),
       content: z.string().optional().describe("Page content in Markdown or HTML"),
       type: z.enum(["text", "image"]).optional(),
-      src: z.string().optional()
+      src: z.string().optional(),
+      sort: z.number().int().optional().describe("Optional page sort order (e.g., 0 to pin at top)")
     },
     async ({ content, ...rest }) => {
       return jsonResult(
         await bridge.request("journals.upsert_page", {
           ...rest,
           contentHtml: content !== undefined ? markdownToFoundryHtml(content) : undefined
+        })
+      );
+    }
+  );
+
+  server.tool(
+    "foundry_update_journal",
+    "Update a Journal Entry's metadata (name, folder, or ownership / gmOnly visibility).",
+    {
+      journalId: z.string().describe("JournalEntry ID or exact name"),
+      name: z.string().optional().describe("Optional new Journal Entry title"),
+      folderPath: z.string().optional().describe("Optional new sidebar folder path"),
+      ownership: z.record(z.number().int().min(0).max(3)).optional().describe("Explicit Foundry ownership map (e.g. { default: 0 })"),
+      gmOnly: z.boolean().optional().describe("Convenience shorthand mapped to { default: 0 } (true) or { default: 2 } (false) when ownership is omitted")
+    },
+    async ({ gmOnly, ownership, ...rest }) => {
+      const resolvedOwnership = ownership ?? (gmOnly !== undefined ? { default: gmOnly ? 0 : 2 } : undefined);
+      return jsonResult(
+        await bridge.request("journals.update", {
+          ...rest,
+          ...(resolvedOwnership !== undefined ? { ownership: resolvedOwnership } : {})
         })
       );
     }

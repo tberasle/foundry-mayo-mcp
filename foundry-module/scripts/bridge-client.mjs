@@ -78,14 +78,17 @@ export class MayoBridgeClient {
     if (!url || !apiKey) return;
 
     try {
-      this.ws = new WebSocket(url);
+      const ws = new WebSocket(url);
+      this.ws = ws;
     } catch (err) {
       console.error(`[${MODULE_ID}] Failed to open WebSocket to ${url}:`, err);
       this._scheduleReconnect();
       return;
     }
+    const ws = this.ws;
 
-    this.ws.addEventListener("open", () => {
+    ws.addEventListener("open", () => {
+      if (this.ws !== ws) return;
       this.connected = true;
       this.reconnectDelayMs = 2000;
 
@@ -115,13 +118,14 @@ export class MayoBridgeClient {
 
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = setInterval(() => {
-        if (this.ws?.readyState === WebSocket.OPEN) {
+        if (this.ws === ws && ws.readyState === WebSocket.OPEN) {
           this._send({ type: "ping", ts: Date.now() });
         }
       }, 25000);
     });
 
-    this.ws.addEventListener("message", async (event) => {
+    ws.addEventListener("message", async (event) => {
+      if (this.ws !== ws) return;
       let msg;
       try {
         msg = JSON.parse(event.data);
@@ -141,7 +145,7 @@ export class MayoBridgeClient {
         console.error(`[${MODULE_ID}] Authentication rejected: ${msg.error}`);
         this._notify("error", `Bridge auth failed: ${msg.error}`);
         this.intentionallyClosed = true;
-        this.ws?.close(4001, "Auth failed");
+        ws.close(4001, "Auth failed");
         return;
       }
 
@@ -165,13 +169,21 @@ export class MayoBridgeClient {
       }
     });
 
-    this.ws.addEventListener("close", (ev) => {
+    ws.addEventListener("close", (ev) => {
+      if (this.ws !== ws) return;
       const wasAuth = this.authenticated;
       this.connected = false;
       this.authenticated = false;
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
       this.ws = null;
+
+      if (ev.code === 4002) {
+        this.intentionallyClosed = true;
+        console.info(`[${MODULE_ID}] Replaced by newer GM session; disabling auto-reconnect on this tab.`);
+        this._notify("info", "Bridge moved to a newer GM tab.");
+        return;
+      }
 
       if (wasAuth && !this.intentionallyClosed) {
         this._notify("warn", `Disconnected from local MCP server (code ${ev.code}). Reconnecting...`);
@@ -181,7 +193,8 @@ export class MayoBridgeClient {
       }
     });
 
-    this.ws.addEventListener("error", () => {
+    ws.addEventListener("error", () => {
+      if (this.ws !== ws) return;
       // Close event handles reconnect cleanly without spamming console
     });
   }

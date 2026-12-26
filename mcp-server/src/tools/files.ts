@@ -38,6 +38,13 @@ export function registerFileTools(server: McpServer, bridge: FoundryBridge, defa
       if (!fs.existsSync(localFilePath)) {
         throw new Error(`Local file not found: "${localFilePath}"`);
       }
+      const stat = fs.statSync(localFilePath);
+      const maxRawBytes = 45 * 1024 * 1024;
+      if (stat.size > maxRawBytes) {
+        throw new Error(
+          `File "${localFilePath}" is ${(stat.size / (1024 * 1024)).toFixed(1)} MB; maximum raw upload size is 45 MB (base64 overhead must stay under the 64 MB WebSocket limit).`
+        );
+      }
       const buf = fs.readFileSync(localFilePath);
       const outName = filename || path.basename(localFilePath);
       const mimeType = guessMimeType(outName);

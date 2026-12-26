@@ -591,7 +591,11 @@ test("6. Polyline walls (watertight), light presets, note presets, and legacy co
     ],
     resolvePoint
   });
-  assert.deepEqual(lights[0], { x: 500, y: 500, config: { dim: 50, bright: 25, color: "#38bdf8", alpha: 0.45 } });
+  assert.deepEqual(lights[0], {
+    x: 500,
+    y: 500,
+    config: { dim: 32, bright: 15, color: "#38bdf8", alpha: 0.16, attenuation: 0.65, luminosity: 0.35 }
+  });
   assert.equal(lights[1].config.bright, 20);
   assert.equal(lights[1].config.color, "#fb923c");
   assert.throws(() => expandLightInputs({ lights: [{ preset: "sun", x: 0, y: 0 }], resolvePoint }));

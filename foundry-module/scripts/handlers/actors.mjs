@@ -1,6 +1,27 @@
 import { getSystemAdapter } from "../adapters/index.mjs";
 import { getFolderPath, mcpGeneratedFlags, resolveOrCreateFolder } from "../utils.mjs";
 
+async function buildEmbeddedActorItems(adapter, { compendiumItemUuids, actions, items } = {}) {
+  const embedded = [];
+  if (Array.isArray(compendiumItemUuids)) {
+    for (const itemUuid of compendiumItemUuids) {
+      if (!itemUuid) continue;
+      const itemDoc = await fromUuid(itemUuid);
+      if (!itemDoc) throw new Error(`Compendium item UUID not found: "${itemUuid}"`);
+      const obj = itemDoc.toObject();
+      delete obj._id;
+      embedded.push(obj);
+    }
+  }
+  if (Array.isArray(actions) && actions.length > 0 && typeof adapter.buildItemsFromActions === "function") {
+    embedded.push(...adapter.buildItemsFromActions(actions));
+  }
+  if (Array.isArray(items) && items.length > 0) {
+    embedded.push(...items);
+  }
+  return embedded;
+}
+
 export const actorHandlers = {
   "actors.list": async ({ type, folderPath, limit = 100 } = {}) => {
     const adapter = getSystemAdapter();
@@ -9,8 +30,13 @@ export const actorHandlers = {
       actors = actors.filter((a) => a.type === type);
     }
     if (folderPath) {
-      const q = folderPath.toLowerCase();
-      actors = actors.filter((a) => getFolderPath(a.folder).toLowerCase().includes(q));
+      const q = String(folderPath).replace(/^\/+|\/+$/g, "").toLowerCase();
+      actors = actors.filter((a) => {
+        if (!a.folder) return false;
+        const fullPath = getFolderPath(a.folder).toLowerCase();
+        const leafName = String(a.folder.name ?? "").toLowerCase();
+        return fullPath === q || fullPath.startsWith(`${q}/`) || leafName === q;
+      });
     }
     return actors.slice(0, limit).map((a) => adapter.summarizeActor(a));
   },
@@ -51,9 +77,12 @@ export const actorHandlers = {
 
     let folderId = null;
     if (folderPath) {
-      const folder = await resolveOrCreateFolder(folderPath, "Actor", { createMissing: true });
+      const folder = await resolveOrCreateFolder(folderPath, "Actor", { createMissing: true, batch, source });
       folderId = folder?.id ?? null;
     }
+
+    // Validate & build embedded items BEFORE creating the actor so bad UUIDs leave no orphan actor
+    const embedded = await buildEmbeddedActorItems(adapter, { compendiumItemUuids, actions, items });
 
     const actorData = adapter.buildActorData({
       name,
@@ -68,24 +97,6 @@ export const actorHandlers = {
 
     const actor = await Actor.create(actorData);
 
-    const embedded = [];
-    if (Array.isArray(compendiumItemUuids)) {
-      for (const itemUuid of compendiumItemUuids) {
-        if (!itemUuid) continue;
-        const itemDoc = await fromUuid(itemUuid);
-        if (!itemDoc) throw new Error(`Compendium item UUID not found: "${itemUuid}"`);
-        const obj = itemDoc.toObject();
-        delete obj._id;
-        embedded.push(obj);
-      }
-    }
-    if (Array.isArray(actions) && actions.length > 0 && typeof adapter.buildItemsFromActions === "function") {
-      embedded.push(...adapter.buildItemsFromActions(actions));
-    }
-    if (Array.isArray(items) && items.length > 0) {
-      embedded.push(...items);
-    }
-
     let itemsCreated = 0;
     if (embedded.length > 0) {
       const createdItems = await actor.createEmbeddedDocuments("Item", embedded);
@@ -98,7 +109,19 @@ export const actorHandlers = {
     };
   },
 
-  "actors.update": async ({ actorId, name, img, folderPath, shorthand, system, prototypeToken } = {}) => {
+  "actors.update": async ({
+    actorId,
+    name,
+    img,
+    folderPath,
+    shorthand,
+    system,
+    prototypeToken,
+    actions,
+    compendiumItemUuids,
+    items,
+    replaceItems = false
+  } = {}) => {
     const actor =
       game.actors.get(actorId) ??
       game.actors.find((a) => a.name.toLowerCase() === String(actorId).toLowerCase());
@@ -113,7 +136,32 @@ export const actorHandlers = {
 
     const update = adapter.buildActorUpdate({ name, img, folderId, shorthand, system, prototypeToken });
     await actor.update(update);
-    return adapter.summarizeActor(actor);
+
+    let itemsReplaced = null;
+    if (replaceItems) {
+      // Build & validate new embedded items BEFORE deleting existing items
+      const embedded = await buildEmbeddedActorItems(adapter, { compendiumItemUuids, actions, items });
+      const existingItems = Array.isArray(actor.items?.contents)
+        ? actor.items.contents
+        : Array.isArray(actor.items)
+          ? actor.items
+          : [];
+      const oldIds = existingItems.map((i) => i.id).filter(Boolean);
+      if (oldIds.length > 0) {
+        await actor.deleteEmbeddedDocuments("Item", oldIds);
+      }
+      if (embedded.length > 0) {
+        const created = await actor.createEmbeddedDocuments("Item", embedded);
+        itemsReplaced = created.length;
+      } else {
+        itemsReplaced = 0;
+      }
+    }
+
+    return {
+      ...adapter.summarizeActor(actor),
+      ...(itemsReplaced !== null ? { itemsReplaced } : {})
+    };
   },
 
   "actors.delete": async ({ actorId } = {}) => {

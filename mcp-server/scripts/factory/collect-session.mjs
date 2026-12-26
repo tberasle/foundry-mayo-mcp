@@ -14,13 +14,14 @@
  * NEVER reads or summarizes the current session transcript — the LLM reads it in full.
  *
  * Usage:
- *   node mcp-server/scripts/factory/collect-session.mjs [--session <N>] [--since <iso>] [--sector <slug>] [--pc-folder PCs] [--ship-actor <name-or-id>] [--out <dir>] [--json]
+ *   node mcp-server/scripts/factory/collect-session.mjs [--session <N>] [--since <iso>] [--sector <slug>] [--pc-folder PCs] [--ship-actor <name-or-id>] [--hygiene] [--out <dir>] [--json]
  */
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { withFoundryClient } from "../foundry-client.mjs";
+import { auditWorld, formatAuditMarkdown } from "./audit-world.mjs";
 import { findRepoRoot } from "./lib/catalogs.mjs";
 import { toPosixPath, writeJsonAtomic } from "./lib/manifest.mjs";
 
@@ -38,13 +39,19 @@ export function findLastProcessedMarker(entries = []) {
     const label = String(e.label ?? e.data?.label ?? e.summary ?? "");
     const m = MARKER_RE.exec(label);
     if (!m) continue;
-    const ts = e.isoTime ?? e.timestamp ?? e.ts ?? null;
-    const ms = ts ? Date.parse(ts) : 0;
+    const rawTs = e.iso ?? e.isoTime ?? e.timestamp ?? e.ts ?? null;
+    const ms =
+      typeof rawTs === "number"
+        ? rawTs
+        : rawTs
+          ? Date.parse(String(rawTs))
+          : NaN;
+    if (!Number.isFinite(ms)) continue;
     if (!latest || ms >= latest.ms) {
       latest = {
         sessionNumber: Number(m[1]),
         label,
-        isoTime: ts ? new Date(ms).toISOString() : null,
+        isoTime: new Date(ms).toISOString(),
         ms
       };
     }
@@ -184,6 +191,9 @@ export function formatTelemetryMarkdown(bundle) {
       lines.push(`### \`${slug}\``, "```json", text, "```");
     }
   }
+  if (bundle.hygiene) {
+    lines.push("", formatAuditMarkdown(bundle.hygiene).trimEnd());
+  }
 
   return lines.join("\n") + "\n";
 }
@@ -247,7 +257,7 @@ export async function collectSessionBundle(client, opts = {}) {
       includeWhispers: true,
       contentMode: "text"
     }),
-    client.request("actors.list", { folderPath: pcFolder }),
+    client.request("actors.list", { folderPath: pcFolder, limit: 2000 }),
     shipQuery
   ]);
 
@@ -334,6 +344,7 @@ export async function collectSessionBundle(client, opts = {}) {
     }
   }
   const modifiedFiles = scanModifiedNotes(notesDir, sinceMs);
+  const hygiene = opts.hygiene ? await auditWorld(client, { repoRoot }) : null;
 
   const bundle = {
     session,
@@ -351,7 +362,8 @@ export async function collectSessionBundle(client, opts = {}) {
     partyStates,
     modifiedFiles,
     graphSummary,
-    sectorSummaries
+    sectorSummaries,
+    ...(hygiene ? { hygiene } : {})
   };
 
   fs.mkdirSync(outDir, { recursive: true });
@@ -382,7 +394,7 @@ export async function collectSessionBundle(client, opts = {}) {
 
 function parseArgs(argv) {
   const args = argv.slice(2);
-  const opts = { pcFolder: "PCs", json: false };
+  const opts = { pcFolder: "PCs", hygiene: false, json: false };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === "--session") opts.session = Number(args[++i]);
@@ -390,6 +402,7 @@ function parseArgs(argv) {
     else if (a === "--sector") opts.sector = args[++i];
     else if (a === "--pc-folder") opts.pcFolder = args[++i];
     else if (a === "--ship-actor") opts.shipActor = args[++i];
+    else if (a === "--hygiene") opts.hygiene = true;
     else if (a === "--out") opts.outDir = args[++i];
     else if (a === "--json") opts.json = true;
   }

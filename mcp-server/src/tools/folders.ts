@@ -3,7 +3,7 @@ import { z } from "zod";
 import { FoundryBridge } from "../ws-bridge.js";
 import { jsonResult } from "./helpers.js";
 
-const FOLDER_TYPES = ["Scene", "Actor", "JournalEntry", "Item", "RollTable", "Macro"] as const;
+const FOLDER_TYPES = ["Scene", "Actor", "JournalEntry", "Item", "RollTable", "Macro", "Playlist"] as const;
 
 export function registerFolderTools(server: McpServer, bridge: FoundryBridge) {
   server.tool(
@@ -21,7 +21,9 @@ export function registerFolderTools(server: McpServer, bridge: FoundryBridge) {
     {
       path: z.string().describe("Folder name or nested path separated by '/'"),
       type: z.enum(FOLDER_TYPES).describe("Foundry document type this folder organizes"),
-      color: z.string().optional().describe("Optional hex color (e.g., '#2b5f8c')")
+      color: z.string().optional().describe("Optional hex color (e.g., '#2b5f8c')"),
+      batch: z.string().optional().describe("Optional MCP provenance batch tag"),
+      source: z.string().optional().describe("Optional MCP provenance source tag")
     },
     async (params) => jsonResult(await bridge.request("folders.create", params))
   );

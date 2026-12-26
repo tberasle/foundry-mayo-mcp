@@ -109,7 +109,7 @@ function buildSmartTransitBehavior({ name }) {
     name: name || "Smart Ship/Crew Transit",
     disabled: false,
     system: {
-      events: ["tokenEnter"],
+      events: ["tokenMoveIn"],
       source: `await game.modules.get("${MODULE_ID}")?.api?.transit?.handleRegionEnter({ scene, region, behavior, event });`
     }
   };
@@ -123,6 +123,7 @@ function summarizeRegion(region) {
     color: region.color?.toString?.() ?? region.color ?? null,
     visibility: region.visibility,
     levels: region.levels ? Array.from(region.levels) : undefined,
+    transit: region.flags?.[MODULE_ID]?.transit ?? null,
     shapes: (region.shapes ?? []).map((s) => (s.toObject ? s.toObject() : s)),
     behaviors: (region.behaviors?.contents ?? []).map((b) => ({
       id: b.id,
@@ -151,7 +152,9 @@ export const regionHandlers = {
     visibility = 0,
     shapes = [],
     behaviors = [],
-    levels
+    levels,
+    batch,
+    source
   } = {}) => {
     if (!name) throw new Error("name is required");
     if (!Array.isArray(shapes) || shapes.length === 0) {
@@ -165,7 +168,8 @@ export const regionHandlers = {
       color,
       visibility,
       shapes: builtShapes,
-      behaviors
+      behaviors,
+      flags: mcpGeneratedFlags({ batch, source: source ?? "region" })
     };
 
     if (Array.isArray(levels) && levels.length > 0) {
@@ -208,7 +212,9 @@ export const regionHandlers = {
     choice = false,
     transitMode = "standard",
     color = "#38bdf8",
-    visibility = 0
+    visibility = 0,
+    batch,
+    source
   } = {}) => {
     const fromScene = resolveScene(fromSceneId);
     const toScene = resolveScene(toSceneId);
@@ -238,13 +244,13 @@ export const regionHandlers = {
         visibility,
         ...(toLevels ? { levels: toLevels } : {}),
         shapes: [buildRegionShape(toScene, toZone)],
-        flags: mcpGeneratedFlags({ source: "region-link" })
+        flags: mcpGeneratedFlags({ batch, source: source ?? "region-link" })
       }
     ]);
 
     // 2. Create the source Region wired to teleport or Smart-Transit into toRegion
     const toTargetUuid = fromScene.id === toScene.id ? `Region.${toRegion.id}` : toRegion.uuid;
-    const fromFlags = mcpGeneratedFlags({ source: "region-link" });
+    const fromFlags = mcpGeneratedFlags({ batch, source: source ?? "region-link" });
     if (isSmart) {
       fromFlags[MODULE_ID].transit = {
         mode: transitMode,

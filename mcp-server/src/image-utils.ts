@@ -81,12 +81,23 @@ export function getImageDimensions(buf: Buffer): ImageDimensions | null {
   // JPEG: FF D8
   if (buf[0] === 0xff && buf[1] === 0xd8) {
     let offset = 2;
-    while (offset + 9 < buf.length) {
+    while (offset + 1 < buf.length) {
       if (buf[offset] !== 0xff) {
         offset++;
         continue;
       }
+      // Skip consecutive 0xFF fill bytes
+      while (offset + 1 < buf.length && buf[offset + 1] === 0xff) {
+        offset++;
+      }
+      if (offset + 1 >= buf.length) break;
       const marker = buf[offset + 1];
+      // Standalone markers without a length field (0x00 byte-stuffing, 0x01 TEM, 0xD0..0xD9 RST/SOI/EOI)
+      if (marker === 0x00 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd9)) {
+        offset += 2;
+        if (marker === 0xd9) break; // EOI
+        continue;
+      }
       // SOF0, SOF1, SOF2, SOF3, SOF5..7, SOF9..11, SOF13..15
       if (
         (marker >= 0xc0 && marker <= 0xc3) ||
@@ -94,10 +105,12 @@ export function getImageDimensions(buf: Buffer): ImageDimensions | null {
         (marker >= 0xc9 && marker <= 0xcb) ||
         (marker >= 0xcd && marker <= 0xcf)
       ) {
+        if (offset + 9 > buf.length) break;
         const height = buf.readUInt16BE(offset + 5);
         const width = buf.readUInt16BE(offset + 7);
         return { width, height, format: "jpeg" };
       }
+      if (offset + 4 > buf.length) break;
       const segLen = buf.readUInt16BE(offset + 2);
       if (segLen < 2) break;
       offset += 2 + segLen;

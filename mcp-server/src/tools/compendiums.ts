@@ -22,7 +22,7 @@ export function registerCompendiumTools(server: McpServer, bridge: FoundryBridge
       query: z.string().optional().describe("Name substring to search for"),
       packId: z.string().optional().describe("Specific compendium collection ID (e.g., 'mage-hand-press-dark-matter.monsters')"),
       type: z.enum(["Actor", "Item", "JournalEntry", "Scene", "RollTable", "Macro"]).optional(),
-      limit: z.number().int().min(1).max(500).optional(),
+      limit: z.number().int().min(1).max(2000).optional(),
       fields: z
         .array(z.string())
         .optional()
@@ -150,6 +150,26 @@ export function registerCompendiumTools(server: McpServer, bridge: FoundryBridge
   );
 
   server.tool(
+    "foundry_upsert_compendium_scene",
+    "Save or update a world Scene inside an unlocked world Scene Compendium pack (e.g., 'world.darkmatter-ship-interiors') while preserving its UUID on overwrite and optionally stripping tokens/notes/regions for clean reusable templates.",
+    {
+      packId: z.string().describe("Target world Scene compendium collection ID or exact label (e.g., 'world.darkmatter-ship-interiors')"),
+      sceneId: z.string().optional().describe("Source world Scene ID or name (defaults to active/viewed scene)"),
+      documentId: z.string().optional().describe("Optional existing compendium Scene ID to update"),
+      name: z.string().optional().describe("Optional template name override (defaults to source scene name)"),
+      folderPath: z.string().optional().describe("Nested folder path inside the Scene compendium (e.g., 'Hegemony/Corvette')"),
+      folderColor: z.string().optional().describe("Optional hex color for newly created compendium folder"),
+      stripTokens: z.boolean().optional().describe("Remove tokens from the archived template (default true)"),
+      stripNotes: z.boolean().optional().describe("Remove map notes from the archived template (default false)"),
+      stripRegions: z.boolean().optional().describe("Remove region triggers/teleports from the archived template (default false)"),
+      overwrite: z.boolean().optional().describe("Update existing entry with same ID/name while keeping UUID (default true)"),
+      batch: z.string().optional().describe("Optional MCP provenance batch tag"),
+      source: z.string().optional().describe("Optional MCP provenance source tag")
+    },
+    async (params) => jsonResult(await bridge.request("compendiums.upsert_scene", params))
+  );
+
+  server.tool(
     "foundry_delete_compendium_document",
     "Delete a document from an unlocked world Compendium pack.",
     {
@@ -166,7 +186,9 @@ export function registerCompendiumTools(server: McpServer, bridge: FoundryBridge
       uuid: z.string().optional().describe("Compendium UUID returned by foundry_search_compendium"),
       packId: z.string().optional(),
       documentId: z.string().optional(),
-      folderPath: z.string().optional().describe("Destination sidebar folder path (auto-created if missing)")
+      folderPath: z.string().optional().describe("Destination sidebar folder path (auto-created if missing)"),
+      batch: z.string().optional().describe("Optional MCP provenance batch tag for safe rollback"),
+      source: z.string().optional().describe("Optional MCP provenance source tag")
     },
     async (params) => jsonResult(await bridge.request("compendiums.import", params))
   );

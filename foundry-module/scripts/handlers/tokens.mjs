@@ -38,15 +38,23 @@ export const tokenHandlers = {
         throw new Error(`Actor not found for token placement: "${item.actorId ?? item.actorName}"`);
       }
 
+      const mode = item.coordMode ?? coordMode;
       const pos = resolveSceneCoordinates(scene, {
         x: item.x,
         y: item.y,
-        coordMode: item.coordMode ?? coordMode
+        coordMode: mode
       });
 
+      const gridSize = scene.grid?.size ?? 100;
+      const tokW = Number(item.width ?? actor.prototypeToken?.width ?? 1);
+      const tokH = Number(item.height ?? actor.prototypeToken?.height ?? 1);
+      const shouldCenter = mode === "grid" || mode === "normalized";
+      const tokenX = shouldCenter ? Math.round(pos.x - (tokW * gridSize) / 2) : pos.x;
+      const tokenY = shouldCenter ? Math.round(pos.y - (tokH * gridSize) / 2) : pos.y;
+
       const overrides = {
-        x: pos.x,
-        y: pos.y,
+        x: tokenX,
+        y: tokenY,
         ...(item.name ? { name: item.name } : {}),
         ...(item.hidden !== undefined ? { hidden: Boolean(item.hidden) } : {}),
         ...(item.disposition !== undefined ? { disposition: Number(item.disposition) } : {}),
@@ -79,7 +87,13 @@ export const tokenHandlers = {
     if (!token) throw new Error(`Token "${tokenId}" not found on scene "${scene.name}"`);
 
     const pos = resolveSceneCoordinates(scene, { x, y, coordMode });
-    await token.update({ x: pos.x, y: pos.y }, { animate });
+    const gridSize = scene.grid?.size ?? 100;
+    const tokW = Number(token.width ?? 1);
+    const tokH = Number(token.height ?? 1);
+    const shouldCenter = coordMode === "grid" || coordMode === "normalized";
+    const tokenX = shouldCenter ? Math.round(pos.x - (tokW * gridSize) / 2) : pos.x;
+    const tokenY = shouldCenter ? Math.round(pos.y - (tokH * gridSize) / 2) : pos.y;
+    await token.update({ x: tokenX, y: tokenY }, { animate });
     return { id: token.id, name: token.name, x: token.x, y: token.y };
   },
 

@@ -226,7 +226,7 @@ export function registerActorTools(server: McpServer, bridge: FoundryBridge, def
 
   server.tool(
     "foundry_update_actor",
-    "Update an existing Actor's fields, stats, biography, folder, or prototype token.",
+    "Update an existing Actor's fields, stats, biography, folder, prototype token, or optionally replace embedded actions/items.",
     {
       actorId: z.string().describe("Actor ID or exact name"),
       name: z.string().optional(),
@@ -234,16 +234,26 @@ export function registerActorTools(server: McpServer, bridge: FoundryBridge, def
       folderPath: z.string().optional(),
       shorthand: dnd5eShorthandSchema,
       system: z.record(z.unknown()).optional(),
-      prototypeToken: z.record(z.unknown()).optional()
+      prototypeToken: z.record(z.unknown()).optional(),
+      actions: z.array(dnd5eActionSchema).optional().describe("Optional dnd5e v5 actions/traits (used when replaceItems is true)"),
+      compendiumItemUuids: z.array(z.string()).optional().describe("Optional Compendium Item/Spell UUIDs (used when replaceItems is true)"),
+      items: z.array(z.record(z.unknown())).optional().describe("Optional raw embedded Item documents (used when replaceItems is true)"),
+      replaceItems: z.boolean().optional().describe("If true, delete existing embedded Items and recreate from actions/compendiumItemUuids/items (default false)")
     },
-    async ({ shorthand, ...rest }) => {
+    async ({ shorthand, actions, ...rest }) => {
       const normalizedShorthand = shorthand
         ? {
             ...shorthand,
             biography: shorthand.biography ? markdownToFoundryHtml(shorthand.biography) : undefined
           }
         : undefined;
-      return jsonResult(await bridge.request("actors.update", { ...rest, shorthand: normalizedShorthand }));
+      return jsonResult(
+        await bridge.request("actors.update", {
+          ...rest,
+          shorthand: normalizedShorthand,
+          actions: normalizeActionsMarkdown(actions)
+        })
+      );
     }
   );
 

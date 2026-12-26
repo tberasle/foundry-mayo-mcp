@@ -49,6 +49,14 @@ export function registerNoteTools(server: McpServer, bridge: FoundryBridge) {
       defaultIconSize: z.number().int().optional().describe("Default pin icon size in px (default 40)"),
       defaultFontSize: z.number().int().optional().describe("Default pin label font size (default 36)"),
       defaultGlobal: z.boolean().optional().describe("Default global visibility (default false)"),
+      replacePages: z
+        .boolean()
+        .optional()
+        .describe("If true, delete existing JournalEntryPages on the target map-notes journal before batch-creating the new pages (default false; upserts by page name)"),
+      linkToScene: z
+        .boolean()
+        .optional()
+        .describe("Bind the target journal as the Scene's native Journal Notes (default false)"),
       notes: z.array(noteLandmarkSchema).min(1).describe("Landmarks to label and pin onto the map"),
       batch: z.string().optional().describe("Optional MCP provenance batch tag"),
       source: z.string().optional().describe("Optional MCP provenance source tag")

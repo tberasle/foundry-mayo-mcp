@@ -50,7 +50,9 @@ export function registerRegionTools(server: McpServer, bridge: FoundryBridge) {
         .describe("0=GM layer only (default), 1=visible to GMs always, 2=visible to everyone"),
       shapes: z.array(regionShapeSchema).min(1).describe("One or more geometric shapes defining the region"),
       behaviors: z.array(z.record(z.unknown())).optional().describe("Optional raw Foundry RegionBehavior objects"),
-      levels: z.array(z.string()).optional().describe("Optional v14 Level IDs (defaults to scene's initialLevel)")
+      levels: z.array(z.string()).optional().describe("Optional v14 Level IDs (defaults to scene's initialLevel)"),
+      batch: z.string().optional().describe("Optional MCP provenance batch tag"),
+      source: z.string().optional().describe("Optional MCP provenance source tag")
     },
     async (params) => jsonResult(await bridge.request("regions.create", params))
   );
@@ -96,7 +98,9 @@ export function registerRegionTools(server: McpServer, bridge: FoundryBridge) {
         .min(0)
         .max(2)
         .optional()
-        .describe("Region visibility: 0=GM layer (default), 1=GM always, 2=visible to players too")
+        .describe("Region visibility: 0=GM layer (default), 1=GM always, 2=visible to players too"),
+      batch: z.string().optional().describe("Optional MCP provenance batch tag"),
+      source: z.string().optional().describe("Optional MCP provenance source tag")
     },
     async (params) => jsonResult(await bridge.request("regions.link_scenes", params))
   );

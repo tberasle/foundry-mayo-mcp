@@ -41,7 +41,7 @@ export const playlistHandlers = {
     folderColor,
     description,
     mode,
-    fade = 1500,
+    fade,
     sounds,
     sceneId,
     soundId,
@@ -71,7 +71,9 @@ export const playlistHandlers = {
         if (folderPath) {
           const folder = await resolveOrCreateFolder(folderPath, "Playlist", {
             color: folderColor,
-            createMissing: true
+            createMissing: true,
+            batch,
+            source
           });
           folderId = folder?.id ?? null;
         }
@@ -80,6 +82,9 @@ export const playlistHandlers = {
         let action = "updated";
 
         if (!playlist) {
+          if (!name) {
+            throw new Error(`name is required when creating a new Playlist (playlistId "${playlistId}" not found).`);
+          }
           const created = await Playlist.create({
             name: String(name),
             description: description ? String(description) : "",

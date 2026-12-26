@@ -370,6 +370,32 @@ export const worldHandlers = {
       }
     }
 
+    const shouldScanRegions =
+      Array.isArray(types) && types.length > 0
+        ? types.includes("Region")
+        : Boolean(batch);
+    if (shouldScanRegions && !packId) {
+      for (const scene of game.scenes.contents) {
+        for (const region of scene.regions?.contents ?? []) {
+          if (matchesBatch(region)) {
+            const flag = region.flags[MODULE_ID];
+            results.push({
+              scope: "embedded",
+              type: "Region",
+              sceneId: scene.id,
+              sceneName: scene.name,
+              id: region.id,
+              uuid: region.uuid,
+              name: region.name,
+              batch: flag.batch ?? null,
+              source: flag.source ?? null,
+              createdAt: flag.createdAt ?? null
+            });
+          }
+        }
+      }
+    }
+
     const shouldScanCompendiums = includeCompendiums ?? Boolean(batch);
     if (shouldScanCompendiums) {
       const worldPacks = game.packs.filter((p) => p.metadata.packageType === "world" && !p.locked);
@@ -402,7 +428,8 @@ export const worldHandlers = {
 
     const deleted = [];
     const compItems = listed.documents.filter((d) => d.scope === "compendium");
-    const worldItems = listed.documents.filter((d) => d.scope !== "compendium");
+    const embeddedRegions = listed.documents.filter((d) => d.scope === "embedded" && d.type === "Region");
+    const worldItems = listed.documents.filter((d) => d.scope !== "compendium" && d.scope !== "embedded");
 
     for (const item of compItems) {
       const pack = game.packs.get(item.packId);
@@ -411,6 +438,32 @@ export const worldHandlers = {
       if (doc?.flags?.[MODULE_ID]?.generated === true) {
         await doc.delete();
         deleted.push(item);
+      }
+    }
+
+    // Delete embedded Regions on surviving scenes (skipping scenes being deleted in this same batch)
+    const deletedSceneIds = new Set(worldItems.filter((d) => d.type === "Scene").map((d) => d.id));
+    const regionsByScene = new Map();
+    for (const reg of embeddedRegions) {
+      if (deletedSceneIds.has(reg.sceneId)) continue;
+      if (!regionsByScene.has(reg.sceneId)) regionsByScene.set(reg.sceneId, []);
+      regionsByScene.get(reg.sceneId).push(reg);
+    }
+    for (const [sceneId, regs] of regionsByScene.entries()) {
+      const scene = game.scenes.get(sceneId);
+      if (!scene) continue;
+      const verifiedIds = [];
+      for (const reg of regs) {
+        const doc = scene.regions?.get(reg.id);
+        if (doc?.flags?.[MODULE_ID]?.generated === true) {
+          verifiedIds.push(reg.id);
+        }
+      }
+      if (verifiedIds.length > 0) {
+        await scene.deleteEmbeddedDocuments("Region", verifiedIds);
+        for (const reg of regs) {
+          if (verifiedIds.includes(reg.id)) deleted.push(reg);
+        }
       }
     }
 

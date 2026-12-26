@@ -21,11 +21,19 @@ export const customHandlers = {
         : null);
     if (!macro) throw new Error(`Macro not found: "${macroId ?? macroName}"`);
     const result = await macro.execute(args ?? {});
+    let serialized = null;
+    if (result !== undefined) {
+      try {
+        serialized = JSON.parse(JSON.stringify(result, (_k, v) => (typeof v === "bigint" ? v.toString() : v)));
+      } catch {
+        serialized = String(result);
+      }
+    }
     return {
       executed: true,
       id: macro.id,
       name: macro.name,
-      result: result === undefined ? null : JSON.parse(JSON.stringify(result, (_k, v) => (typeof v === "bigint" ? v.toString() : v)))
+      result: serialized
     };
   },
 

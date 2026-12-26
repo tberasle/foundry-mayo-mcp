@@ -355,28 +355,45 @@ function extractEffectSummary(effects) {
   });
 }
 
+function formatDamagePartHint(p) {
+  if (!p || typeof p !== "object") return "";
+  if (p.custom?.enabled && p.custom.formula) return String(p.custom.formula);
+  if (p.formula) return String(p.formula);
+  if (p.number === undefined || p.number === null || p.number === "") return "";
+  return `${p.number}d${p.denomination ?? 6}${p.bonus ? `+${p.bonus}` : ""}`;
+}
+
 function summarizeItemActionHints(sys) {
   const hints = {};
-  if (sys?.damage?.base?.formula || sys?.damage?.base?.number) {
-    const b = sys.damage.base;
-    hints.damage = b.formula ?? `${b.number}d${b.denomination ?? 6}${b.bonus ? `+${b.bonus}` : ""}`;
+  if (sys?.damage?.base) {
+    const formatted = formatDamagePartHint(sys.damage.base);
+    if (formatted) hints.damage = formatted;
   } else if (Array.isArray(sys?.damage?.parts) && sys.damage.parts.length > 0) {
     hints.damage = sys.damage.parts.map((p) => (Array.isArray(p) ? p.join(" ") : String(p))).join("; ");
   }
   if (sys?.save?.dc || sys?.save?.ability) {
-    hints.save = { ...(sys.save.ability ? { ability: sys.save.ability } : {}), ...(sys.save.dc ? { dc: sys.save.dc } : {}) };
+    hints.save = {
+      ...(sys.save.ability ? { ability: toPlainJson(sys.save.ability) } : {}),
+      ...(sys.save.dc ? { dc: sys.save.dc } : {})
+    };
   }
   if (sys?.activities && typeof sys.activities === "object") {
+    const actList =
+      sys.activities instanceof Map || typeof sys.activities.values === "function"
+        ? Array.from(sys.activities.values())
+        : Object.values(sys.activities);
     const actSummaries = [];
-    for (const act of Object.values(sys.activities)) {
+    for (const act of actList) {
       if (!act || typeof act !== "object") continue;
-      if (act.save?.dc?.formula || act.save?.dc?.value || act.damage?.parts?.length) {
+      const dc = act.save?.dc?.value ?? act.save?.dc?.formula;
+      if (dc || act.damage?.parts?.length) {
         const entry = { type: act.type ?? "activity" };
         if (act.name) entry.name = act.name;
-        if (act.save?.dc?.value) entry.dc = act.save.dc.value;
-        if (act.save?.ability) entry.save = act.save.ability;
+        if (dc) entry.dc = dc;
+        if (act.save?.ability) entry.save = toPlainJson(act.save.ability);
         if (Array.isArray(act.damage?.parts) && act.damage.parts.length > 0) {
-          entry.damage = act.damage.parts.map((p) => p.formula ?? `${p.number ?? ""}d${p.denomination ?? ""}${p.bonus ? `+${p.bonus}` : ""}`).filter(Boolean).join("+");
+          const dmg = act.damage.parts.map(formatDamagePartHint).filter(Boolean).join("+");
+          if (dmg) entry.damage = dmg;
         }
         actSummaries.push(entry);
       }
@@ -727,15 +744,15 @@ export const WALL_TYPE_PRESETS = Object.freeze({
 });
 
 export const LIGHT_PRESETS = Object.freeze({
-  "beacon-cyan": Object.freeze({ bright: 25, dim: 50, color: "#38bdf8", alpha: 0.45 }),
-  "beacon-amber": Object.freeze({ bright: 25, dim: 50, color: "#f59e0b", alpha: 0.45 }),
-  streetlamp: Object.freeze({ bright: 15, dim: 35, color: "#fbbf24", alpha: 0.4 }),
-  ceiling: Object.freeze({ bright: 20, dim: 36, color: "#fde68a", alpha: 0.4 }),
-  "console-cyan": Object.freeze({ bright: 12, dim: 28, color: "#22d3ee", alpha: 0.38 }),
-  "console-magenta": Object.freeze({ bright: 12, dim: 28, color: "#e879f9", alpha: 0.38 }),
-  "biolum-green": Object.freeze({ bright: 10, dim: 25, color: "#34d399", alpha: 0.35 }),
-  "biolum-violet": Object.freeze({ bright: 10, dim: 25, color: "#a78bfa", alpha: 0.35 }),
-  campfire: Object.freeze({ bright: 15, dim: 30, color: "#fb923c", alpha: 0.5 })
+  "beacon-cyan": Object.freeze({ bright: 15, dim: 32, color: "#38bdf8", alpha: 0.16, attenuation: 0.65, luminosity: 0.35 }),
+  "beacon-amber": Object.freeze({ bright: 15, dim: 32, color: "#f59e0b", alpha: 0.16, attenuation: 0.65, luminosity: 0.35 }),
+  streetlamp: Object.freeze({ bright: 14, dim: 30, color: "#fbbf24", alpha: 0.16, attenuation: 0.65, luminosity: 0.35 }),
+  ceiling: Object.freeze({ bright: 18, dim: 34, color: "#fff3d6", alpha: 0.12, attenuation: 0.65, luminosity: 0.35 }),
+  "console-cyan": Object.freeze({ bright: 10, dim: 22, color: "#22d3ee", alpha: 0.16, attenuation: 0.65, luminosity: 0.35 }),
+  "console-magenta": Object.freeze({ bright: 10, dim: 22, color: "#e879f9", alpha: 0.16, attenuation: 0.65, luminosity: 0.35 }),
+  "biolum-green": Object.freeze({ bright: 8, dim: 20, color: "#34d399", alpha: 0.14, attenuation: 0.65, luminosity: 0.35 }),
+  "biolum-violet": Object.freeze({ bright: 8, dim: 20, color: "#a78bfa", alpha: 0.14, attenuation: 0.65, luminosity: 0.35 }),
+  campfire: Object.freeze({ bright: 12, dim: 26, color: "#fb923c", alpha: 0.22, attenuation: 0.6, luminosity: 0.4 })
 });
 
 export const NOTE_PRESETS = Object.freeze({
@@ -814,8 +831,16 @@ export function expandWallInputs({
       continue;
     }
 
-    if (Array.isArray(entry.c) && entry.c.length === 4 && entry.type === undefined) {
-      docs.push(entry);
+    if (Array.isArray(entry.c) && entry.c.length === 4) {
+      if (entry.type === undefined) {
+        docs.push(entry);
+      } else {
+        docs.push({
+          ...entry,
+          ...resolveWallProps(entry),
+          c: entry.c
+        });
+      }
       continue;
     }
 
@@ -861,7 +886,7 @@ export function expandLightInputs({
   resolvePoint
 }) {
   return (Array.isArray(lights) ? lights : []).map((l) => {
-    let base = { dim: 30, bright: 15, color: null, alpha: 0.5 };
+    let base = { dim: 28, bright: 14, color: null, alpha: 0.16, attenuation: 0.65, luminosity: 0.35 };
     if (l.preset !== undefined) {
       if (!Object.prototype.hasOwnProperty.call(LIGHT_PRESETS, l.preset)) {
         throw new Error(
@@ -882,7 +907,9 @@ export function expandLightInputs({
         dim: l.dim ?? base.dim,
         bright: l.bright ?? base.bright,
         color: l.color !== undefined ? l.color : base.color,
-        alpha: l.alpha ?? base.alpha
+        alpha: l.alpha ?? base.alpha,
+        attenuation: l.attenuation ?? base.attenuation,
+        luminosity: l.luminosity ?? base.luminosity
       }
     };
   });

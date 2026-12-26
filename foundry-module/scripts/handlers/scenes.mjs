@@ -48,7 +48,9 @@ export const sceneHandlers = {
       soundCount: s.sounds?.size ?? 0,
       weather: s.weather || "",
       playlist: s.playlist?.id ?? (typeof s.playlist === "string" ? s.playlist : null),
-      playlistSound: s.playlistSound?.id ?? (typeof s.playlistSound === "string" ? s.playlistSound : null)
+      playlistSound: s.playlistSound?.id ?? (typeof s.playlistSound === "string" ? s.playlistSound : null),
+      journal: s.journal?.id ?? (typeof s.journal === "string" ? s.journal : null),
+      journalEntryPage: s.journalEntryPage ?? null
     }));
   },
 
@@ -78,6 +80,8 @@ export const sceneHandlers = {
       weather: s.weather || "",
       playlist: s.playlist?.id ?? (typeof s.playlist === "string" ? s.playlist : null),
       playlistSound: s.playlistSound?.id ?? (typeof s.playlistSound === "string" ? s.playlistSound : null),
+      journal: s.journal?.id ?? (typeof s.journal === "string" ? s.journal : null),
+      journalEntryPage: s.journalEntryPage ?? null,
       tokenVision: s.tokenVision,
       fogMode: getSceneFogState(s),
       folder: s.folder ? getFolderPath(s.folder) : null,
@@ -137,6 +141,8 @@ export const sceneHandlers = {
     weather,
     playlistId,
     playlistSoundId,
+    journalId,
+    journalEntryPageId,
     folderPath,
     templateScene,
     walls,
@@ -166,7 +172,7 @@ export const sceneHandlers = {
 
     let folderId = baseData.folder ?? null;
     if (folderPath) {
-      const folder = await resolveOrCreateFolder(folderPath, "Scene", { createMissing: true });
+      const folder = await resolveOrCreateFolder(folderPath, "Scene", { createMissing: true, batch, source });
       folderId = folder?.id ?? null;
     }
 
@@ -206,6 +212,8 @@ export const sceneHandlers = {
         ...(weather !== undefined ? { weather: String(weather) } : {}),
         ...(playlistId !== undefined ? { playlist: playlistId || null } : {}),
         ...(playlistSoundId !== undefined ? { playlistSound: playlistSoundId || null } : {}),
+        ...(journalId !== undefined ? { journal: journalId || null } : {}),
+        ...(journalEntryPageId !== undefined ? { journalEntryPage: journalEntryPageId || null } : {}),
         flags: mcpGeneratedFlags({ batch, source: source ?? "scene" }),
         ...(extraData && typeof extraData === "object" ? extraData : {})
       },
@@ -217,7 +225,7 @@ export const sceneHandlers = {
     // Foundry VTT v14 stores scene background on embedded Level documents
     if (background && scene.levels?.size) {
       const targetLevel = scene.levels.get(scene.initialLevel) ?? scene.levels.contents[0];
-      if (targetLevel && !targetLevel.background?.src) {
+      if (targetLevel && targetLevel.background?.src !== background) {
         await targetLevel.update({ "background.src": background });
       }
     }
@@ -283,12 +291,46 @@ export const sceneHandlers = {
     };
   },
 
-  "scenes.update": async ({ sceneId, updates, folderPath } = {}) => {
+  "scenes.update": async ({ sceneId, updates, folderPath, batch, source } = {}) => {
     const scene = resolveScene(sceneId);
     const payload = foundry.utils.deepClone(updates ?? {});
     if (folderPath) {
-      const folder = await resolveOrCreateFolder(folderPath, "Scene", { createMissing: true });
+      const folder = await resolveOrCreateFolder(folderPath, "Scene", { createMissing: true, batch, source });
       payload.folder = folder?.id ?? null;
+    }
+    // Translate shorthand grid/fog keys to native Foundry schema paths
+    if (payload.gridSize !== undefined) {
+      payload["grid.size"] = Math.round(Number(payload.gridSize));
+      delete payload.gridSize;
+    }
+    if (payload.gridType !== undefined) {
+      payload["grid.type"] = Number(payload.gridType);
+      delete payload.gridType;
+    }
+    if (payload.gridDistance !== undefined) {
+      payload["grid.distance"] = Number(payload.gridDistance);
+      delete payload.gridDistance;
+    }
+    if (payload.gridUnits !== undefined) {
+      payload["grid.units"] = String(payload.gridUnits);
+      delete payload.gridUnits;
+    }
+    if (payload.fogExploration !== undefined) {
+      const isV14Levels = Boolean(CONFIG.Level?.documentClass || Number(game.version?.split(".")[0]) >= 14);
+      if (isV14Levels) {
+        payload["fog.mode"] = payload.fogExploration ? (CONST.SCENE_FOG_MODES?.EXPLORED ?? 1) : 0;
+      } else {
+        payload["fog.exploration"] = Boolean(payload.fogExploration);
+      }
+      delete payload.fogExploration;
+    }
+    if (payload.journalId !== undefined) {
+      payload.journal = payload.journalId || null;
+      delete payload.journalId;
+    }
+    if (payload.journalEntryPageId !== undefined) {
+      payload.journalEntryPage = payload.journalEntryPageId || null;
+      delete payload.journalEntryPageId;
     }
     // Foundry VTT v14: route background updates to the scene's Level document without touching deprecated Scene#background
     const newBg = payload?.background?.src ?? payload?.["background.src"];
@@ -363,7 +405,10 @@ export const sceneHandlers = {
             y: l.y,
             bright: l.config?.bright,
             dim: l.config?.dim,
-            color: l.config?.color
+            color: l.config?.color,
+            alpha: l.config?.alpha,
+            attenuation: l.config?.attenuation,
+            luminosity: l.config?.luminosity
           }))
         };
       case "addWalls": {
@@ -489,14 +534,29 @@ export const sceneHandlers = {
         if (!snd) throw new Error(`AmbientSound "${soundId}" not found on scene "${scene.name}"`);
         const payload = foundry.utils.deepClone(updates ?? {});
         if (payload.x !== undefined || payload.y !== undefined) {
-          const pos = resolveSceneCoordinates(scene, {
-            x: payload.x ?? snd.x,
-            y: payload.y ?? snd.y,
-            coordMode: payload.coordMode ?? "pixel"
-          });
-          payload.x = pos.x;
-          payload.y = pos.y;
+          const mode = payload.coordMode ?? "pixel";
+          const hasX = payload.x !== undefined;
+          const hasY = payload.y !== undefined;
+          if (mode === "pixel") {
+            const pos = resolveSceneCoordinates(scene, {
+              x: hasX ? payload.x : snd.x,
+              y: hasY ? payload.y : snd.y,
+              coordMode: "pixel",
+              relativeToImage: Boolean(payload.relativeToImage ?? false)
+            });
+            if (hasX) payload.x = pos.x;
+            if (hasY) payload.y = pos.y;
+          } else {
+            const pos = resolveSceneCoordinates(scene, {
+              x: hasX ? payload.x : 0.5,
+              y: hasY ? payload.y : 0.5,
+              coordMode: mode
+            });
+            if (hasX) payload.x = pos.x;
+            if (hasY) payload.y = pos.y;
+          }
           delete payload.coordMode;
+          delete payload.relativeToImage;
         }
         await snd.update(payload);
         return { sceneId: scene.id, sound: mapSound(snd) };

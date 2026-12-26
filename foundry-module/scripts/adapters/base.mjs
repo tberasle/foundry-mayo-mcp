@@ -1,3 +1,6 @@
+import { getFolderPath } from "../utils.mjs";
+import { toPlainJson } from "../formatters.mjs";
+
 /**
  * System-agnostic base adapter. Works with any Foundry VTT v14 game system.
  */
@@ -18,7 +21,7 @@ export class BaseSystemAdapter {
       name: actor.name,
       type: actor.type,
       img: actor.img,
-      folder: actor.folder?.name ?? null,
+      folder: actor.folder ? getFolderPath(actor.folder) : null,
       folderId: actor.folder?.id ?? null,
       itemCount: actor.items?.size ?? 0,
       hasPlayerOwner: actor.hasPlayerOwner
@@ -29,7 +32,7 @@ export class BaseSystemAdapter {
     return {
       view: "full",
       ...this.summarizeActor(actor),
-      system: actor.system ? foundry.utils.deepClone(actor.system) : {},
+      system: actor.system ? toPlainJson(actor.system) : {},
       items: actor.items.map((item) => ({
         id: item.id,
         name: item.name,

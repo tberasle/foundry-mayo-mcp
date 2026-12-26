@@ -88,12 +88,15 @@ export const rolltableHandlers = {
         if (folderPath) {
           const folder = await resolveOrCreateFolder(folderPath, "RollTable", {
             color: folderColor,
-            createMissing: true
+            createMissing: true,
+            batch,
+            source
           });
           folderId = folder?.id ?? null;
         }
 
-        const rawResults = Array.isArray(results) ? results : [];
+        const hasResults = Array.isArray(results);
+        const rawResults = hasResults ? results : [];
         const isV13Plus = Number(game.version?.split(".")[0]) >= 13;
         let cursor = 1;
         const builtResults = rawResults.map((entry, idx) => {
@@ -144,11 +147,50 @@ export const rolltableHandlers = {
 
         const existing = resolveRollTable(tableId || name);
         if (existing) {
-          await existing.delete();
+          const updates = {
+            ...(name ? { name: String(name) } : {}),
+            ...(description !== undefined ? { description: description ? String(description) : "" } : {}),
+            ...(formula ? { formula: String(formula) } : hasResults ? { formula: computedFormula } : {}),
+            ...(replacement !== undefined ? { replacement: Boolean(replacement) } : {}),
+            ...(displayRoll !== undefined ? { displayRoll: Boolean(displayRoll) } : {}),
+            ...(img ? { img } : {}),
+            ...(folderPath !== undefined ? { folder: folderId } : {}),
+            ownership: { default: gmOnly ? 0 : 2 },
+            flags: mcpGeneratedFlags({ batch, source: source ?? "rolltable" })
+          };
+          await existing.update(updates);
+          if (hasResults) {
+            const existingResults = Array.isArray(existing.results?.contents)
+              ? existing.results.contents
+              : Array.isArray(existing.results)
+                ? existing.results
+                : [];
+            const oldIds = existingResults.map((r) => r.id).filter(Boolean);
+            if (oldIds.length > 0) {
+              await existing.deleteEmbeddedDocuments("TableResult", oldIds);
+            }
+            if (builtResults.length > 0) {
+              await existing.createEmbeddedDocuments("TableResult", builtResults);
+            }
+          }
+          const finalResults = Array.isArray(existing.results?.contents)
+            ? existing.results.contents
+            : Array.isArray(existing.results)
+              ? existing.results
+              : [];
+          return {
+            action: "updated",
+            ...summarizeTable(existing),
+            results: finalResults.map(summarizeResult)
+          };
+        }
+
+        if (!name) {
+          throw new Error(`name is required when creating a new RollTable (tableId "${tableId}" not found).`);
         }
 
         const created = await RollTable.create({
-          name: String(name || existing?.name),
+          name: String(name),
           description: description ? String(description) : "",
           formula: computedFormula,
           replacement: Boolean(replacement),
@@ -161,7 +203,7 @@ export const rolltableHandlers = {
         });
 
         return {
-          action: existing ? "replaced" : "created",
+          action: "created",
           ...summarizeTable(created),
           results: (created.results?.contents ?? []).map(summarizeResult)
         };

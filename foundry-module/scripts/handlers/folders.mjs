@@ -6,7 +6,8 @@ const COLLECTION_BY_TYPE = {
   JournalEntry: () => game.journal,
   Item: () => game.items,
   RollTable: () => game.tables,
-  Macro: () => game.macros
+  Macro: () => game.macros,
+  Playlist: () => game.playlists
 };
 
 export const folderHandlers = {
@@ -26,12 +27,15 @@ export const folderHandlers = {
     }));
   },
 
-  "folders.create": async ({ path, type, color } = {}) => {
+  "folders.create": async ({ path, type, color, batch, source } = {}) => {
     if (!path) throw new Error("path is required (e.g., 'Campaign/Act 1/Starports')");
     if (!type || !COLLECTION_BY_TYPE[type]) {
       throw new Error(`type must be one of: ${Object.keys(COLLECTION_BY_TYPE).join(", ")}`);
     }
-    const folder = await resolveOrCreateFolder(path, type, { color, createMissing: true });
+    const folder = await resolveOrCreateFolder(path, type, { color, createMissing: true, batch, source });
+    if (!folder) {
+      throw new Error(`Invalid folder path: "${path}"`);
+    }
     return {
       id: folder.id,
       name: folder.name,

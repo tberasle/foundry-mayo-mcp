@@ -2,8 +2,41 @@ import { getFolderPath, MODULE_ID } from "./utils.mjs";
 import { recordSessionEvent } from "./session-logger.mjs";
 
 const SOCKET_CHANNEL = `module.${MODULE_ID}`;
-const RECENT_TRANSITS = new Map();
-const COOLDOWN_MS = 3500;
+const IN_FLIGHT_ARRIVAL_SCENES = new Map();
+const SUPPRESSED_ARRIVAL_SCENES = new Map();
+const ARRIVAL_TOKEN_SUPPRESS = new Map();
+const ACTIVE_PROMPTS = new Set();
+const POST_CONFIRM_DEBOUNCE = new Map();
+const ARRIVAL_SETTLE_MS = 1500;
+const POST_CONFIRM_MS = 1500;
+
+export function _resetTransitStateForTests() {
+  IN_FLIGHT_ARRIVAL_SCENES.clear();
+  SUPPRESSED_ARRIVAL_SCENES.clear();
+  ARRIVAL_TOKEN_SUPPRESS.clear();
+  ACTIVE_PROMPTS.clear();
+  POST_CONFIRM_DEBOUNCE.clear();
+}
+
+function beginArrivalSuppression(sceneId) {
+  if (!sceneId) return;
+  IN_FLIGHT_ARRIVAL_SCENES.set(sceneId, (IN_FLIGHT_ARRIVAL_SCENES.get(sceneId) ?? 0) + 1);
+}
+
+function endArrivalSuppression(sceneId, toRegionId, placedTokenIds) {
+  if (!sceneId) return;
+  const remaining = (IN_FLIGHT_ARRIVAL_SCENES.get(sceneId) ?? 1) - 1;
+  if (remaining <= 0) {
+    IN_FLIGHT_ARRIVAL_SCENES.delete(sceneId);
+  } else {
+    IN_FLIGHT_ARRIVAL_SCENES.set(sceneId, remaining);
+  }
+  const until = Date.now() + ARRIVAL_SETTLE_MS;
+  SUPPRESSED_ARRIVAL_SCENES.set(sceneId, { until, regionId: toRegionId ?? null });
+  for (const tid of placedTokenIds) {
+    if (tid) ARRIVAL_TOKEN_SUPPRESS.set(`${sceneId}:${tid}`, until);
+  }
+}
 
 export function resolvePartyShipActor() {
   const configured = String(game.settings.get(MODULE_ID, "partyShipActorId") ?? "").trim();
@@ -185,7 +218,10 @@ async function ensurePartyShipTokenOnScene(targetScene, { x, y, width, height } 
     (t) => t.actorId === shipActor.id && isTokenOnLevel(t, spaceLevel)
   );
   if (existing) {
-    await existing.update({ x: topLeftX, y: topLeftY, width: tokW, height: tokH, hidden: false, ...levelFields });
+    await existing.update(
+      { x: topLeftX, y: topLeftY, width: tokW, height: tokH, hidden: false, ...levelFields },
+      { animate: false, teleport: true }
+    );
     return existing;
   }
 
@@ -226,7 +262,10 @@ async function spawnPartyCrewOnScene(targetScene, { x, y, level } = {}) {
       (t) => t.actorId === pc.id && isTokenOnLevel(t, targetLevel)
     );
     if (existing) {
-      await existing.update({ x: tx, y: ty, hidden: false, ...levelFields });
+      await existing.update(
+        { x: tx, y: ty, hidden: false, ...levelFields },
+        { animate: false, teleport: true }
+      );
       updatedIds.push(existing.id);
     } else {
       const proto = await pc.getTokenDocument({
@@ -270,14 +309,21 @@ async function executeTransitAsGM({
 
   if (transitMode === "ship-to-crew") {
     // Land on surface: keep ship safely parked in orbit, disembark all Party PCs onto surface Start Area
-    await spawnPartyCrewOnScene(toScene, { x: destCenter.x, y: destCenter.y });
-    await game.settings.set(MODULE_ID, "partyShipState", {
-      ...prevState,
-      currentSpaceSceneId: fromScene.id,
-      dockedOrbitSceneId: fromScene.id,
-      dockedSurfaceSceneId: toScene.id
-    });
-    await toScene.activate();
+    const placedTokenIds = [];
+    beginArrivalSuppression(toScene.id);
+    try {
+      const ids = await spawnPartyCrewOnScene(toScene, { x: destCenter.x, y: destCenter.y });
+      placedTokenIds.push(...ids);
+      await game.settings.set(MODULE_ID, "partyShipState", {
+        ...prevState,
+        currentSpaceSceneId: fromScene.id,
+        dockedOrbitSceneId: fromScene.id,
+        dockedSurfaceSceneId: toScene.id
+      });
+      await toScene.activate();
+    } finally {
+      endArrivalSuppression(toScene.id, toRegionId, placedTokenIds);
+    }
     recordSessionEvent("transit.execute", {
       transitMode,
       fromSceneId: fromScene.id,
@@ -293,6 +339,13 @@ async function executeTransitAsGM({
   }
 
   if (transitMode === "crew-to-ship") {
+    // Verify Party Ship actor exists BEFORE deleting surface PC tokens
+    const shipActor = resolvePartyShipActor();
+    if (!shipActor) {
+      throw new Error(
+        "No Party Ship Actor configured! Set 'Party Ship Actor' in Module Settings -> Foundry Mayo MCP Bridge."
+      );
+    }
     // Launch to orbit: remove Party PCs from surface map, place/activate shared Party Ship Token on Orbit Space Level
     const pcs = resolvePartyPCActors();
     const pcActorIds = new Set(pcs.map((p) => p.id));
@@ -303,25 +356,32 @@ async function executeTransitAsGM({
       await fromScene.deleteEmbeddedDocuments("Token", surfacePcTokenIds);
     }
 
-    await ensurePartyShipTokenOnScene(toScene, {
-      x: destCenter.x,
-      y: destCenter.y
-    });
+    const placedTokenIds = [];
+    beginArrivalSuppression(toScene.id);
+    try {
+      const shipToken = await ensurePartyShipTokenOnScene(toScene, {
+        x: destCenter.x,
+        y: destCenter.y
+      });
+      if (shipToken?.id) placedTokenIds.push(shipToken.id);
 
-    await game.settings.set(MODULE_ID, "partyShipState", {
-      ...prevState,
-      currentSpaceSceneId: toScene.id,
-      dockedOrbitSceneId: null,
-      dockedSurfaceSceneId: null
-    });
-    await toScene.activate();
-    const spaceLevel = getSceneSpaceLevel(toScene);
-    if (spaceLevel && typeof toScene.pullUsers === "function") {
-      try {
-        await toScene.pullUsers(game.users.contents, { level: spaceLevel.id });
-      } catch {
-        // scene.activate() already pulls users to initialLevel
+      await game.settings.set(MODULE_ID, "partyShipState", {
+        ...prevState,
+        currentSpaceSceneId: toScene.id,
+        dockedOrbitSceneId: null,
+        dockedSurfaceSceneId: null
+      });
+      await toScene.activate();
+      const spaceLevel = getSceneSpaceLevel(toScene);
+      if (spaceLevel && typeof toScene.pullUsers === "function") {
+        try {
+          await toScene.pullUsers(game.users.contents, { level: spaceLevel.id });
+        } catch {
+          // scene.activate() already pulls users to initialLevel
+        }
       }
+    } finally {
+      endArrivalSuppression(toScene.id, toRegionId, placedTokenIds);
     }
     recordSessionEvent("transit.execute", {
       transitMode,
@@ -340,20 +400,27 @@ async function executeTransitAsGM({
   if (transitMode === "ship-to-ship") {
     // Space-to-space jump (System <-> Planet Orbit): move shared Party Ship Token to destination Space Level
     const triggerToken = triggerTokenId ? fromScene.tokens.get(triggerTokenId) : null;
-    await ensurePartyShipTokenOnScene(toScene, {
-      x: destCenter.x,
-      y: destCenter.y
-    });
-    if (triggerToken && isPartyShipToken(triggerToken) && fromScene.id !== toScene.id) {
-      await fromScene.deleteEmbeddedDocuments("Token", [triggerToken.id]);
+    const placedTokenIds = [];
+    beginArrivalSuppression(toScene.id);
+    try {
+      const shipToken = await ensurePartyShipTokenOnScene(toScene, {
+        x: destCenter.x,
+        y: destCenter.y
+      });
+      if (shipToken?.id) placedTokenIds.push(shipToken.id);
+      if (triggerToken && isPartyShipToken(triggerToken) && fromScene.id !== toScene.id) {
+        await fromScene.deleteEmbeddedDocuments("Token", [triggerToken.id]);
+      }
+      await game.settings.set(MODULE_ID, "partyShipState", {
+        ...prevState,
+        currentSpaceSceneId: toScene.id,
+        dockedOrbitSceneId: null,
+        dockedSurfaceSceneId: null
+      });
+      await toScene.activate();
+    } finally {
+      endArrivalSuppression(toScene.id, toRegionId, placedTokenIds);
     }
-    await game.settings.set(MODULE_ID, "partyShipState", {
-      ...prevState,
-      currentSpaceSceneId: toScene.id,
-      dockedOrbitSceneId: null,
-      dockedSurfaceSceneId: null
-    });
-    await toScene.activate();
     recordSessionEvent("transit.execute", {
       transitMode,
       fromSceneId: fromScene.id,
@@ -395,6 +462,8 @@ export const transitApi = {
   resolvePartyPCActors,
   getSceneSpaceLevel,
   getSceneShipDeckLevel,
+  executeTransitAsGM,
+  _resetStateForTests: _resetTransitStateForTests,
 
   /**
    * Called by Region ExecuteScript behaviors on Smart Ship <-> Crew Transit Regions.
@@ -418,44 +487,60 @@ export const transitApi = {
         return;
       }
 
-      // Cooldown prevents accidental bounce-back when spawning inside a destination zone
-      const key = `${scene.id}:${region.id}:${tokenDoc.id}`;
       const now = Date.now();
-      if (now - (RECENT_TRANSITS.get(key) ?? 0) < COOLDOWN_MS) return;
-      RECENT_TRANSITS.set(key, now);
+      const regionKey = `${scene.id}:${region.id}`;
+      const tokenKey = `${scene.id}:${tokenDoc.id}`;
+
+      // Suppress arrival triggers (during/immediately after spawn) and duplicate concurrent prompts
+      if ((IN_FLIGHT_ARRIVAL_SCENES.get(scene.id) ?? 0) > 0) return;
+      const suppressedScene = SUPPRESSED_ARRIVAL_SCENES.get(scene.id);
+      if (suppressedScene && now < suppressedScene.until && (!suppressedScene.regionId || suppressedScene.regionId === region.id)) {
+        return;
+      }
+      const tokenSuppressUntil = ARRIVAL_TOKEN_SUPPRESS.get(tokenKey) ?? 0;
+      if (now < tokenSuppressUntil) return;
+      if (ACTIVE_PROMPTS.has(regionKey)) return;
+      if (now < (POST_CONFIRM_DEBOUNCE.get(regionKey) ?? 0)) return;
 
       const targetScene = game.scenes.get(toSceneId);
       const destName = label || targetScene?.name || "Destination";
 
-      if (choice) {
-        const titles = {
-          "ship-to-crew": ["Land & Disembark Crew", `Land at <strong>${destName}</strong> and disembark the party crew?`, "Land & Disembark"],
-          "crew-to-ship": ["Board Ship & Launch", `Board your ship and launch into <strong>${destName}</strong>?`, "Launch to Orbit"],
-          "ship-to-ship": ["Chart Course", `Fly your ship into <strong>${destName}</strong>?`, "Engage Thrusters"]
-        };
-        const [title, msg, btn] = titles[mode] ?? ["Transit", `Travel to <strong>${destName}</strong>?`, "Confirm"];
-        const ok = await promptConfirm(title, msg, btn);
-        if (!ok) return;
-      }
-
-      const payload = {
-        transitMode: mode,
-        fromSceneId: scene.id,
-        toSceneId,
-        toRegionId,
-        triggerTokenId: tokenDoc.id
-      };
-
-      if (game.user.isGM) {
-        await executeTransitAsGM(payload);
-      } else {
-        const activeGM = game.users.activeGM;
-        if (!activeGM) {
-          ui.notifications.warn("A GM must be connected to complete scene transit.");
-          return;
+      ACTIVE_PROMPTS.add(regionKey);
+      try {
+        if (choice) {
+          const titles = {
+            "ship-to-crew": ["Land & Disembark Crew", `Land at <strong>${destName}</strong> and disembark the party crew?`, "Land & Disembark"],
+            "crew-to-ship": ["Board Ship & Launch", `Board your ship and launch into <strong>${destName}</strong>?`, "Launch to Orbit"],
+            "ship-to-ship": ["Chart Course", `Fly your ship into <strong>${destName}</strong>?`, "Engage Thrusters"]
+          };
+          const [title, msg, btn] = titles[mode] ?? ["Transit", `Travel to <strong>${destName}</strong>?`, "Confirm"];
+          const ok = await promptConfirm(title, msg, btn);
+          if (!ok) return;
         }
-        game.socket.emit(SOCKET_CHANNEL, { type: "transit.execute", payload });
-        ui.notifications.info(`Requesting transit to ${destName}...`);
+
+        POST_CONFIRM_DEBOUNCE.set(regionKey, Date.now() + POST_CONFIRM_MS);
+
+        const payload = {
+          transitMode: mode,
+          fromSceneId: scene.id,
+          toSceneId,
+          toRegionId,
+          triggerTokenId: tokenDoc.id
+        };
+
+        if (game.user.isGM) {
+          await executeTransitAsGM(payload);
+        } else {
+          const activeGM = game.users.activeGM;
+          if (!activeGM) {
+            ui.notifications.warn("A GM must be connected to complete scene transit.");
+            return;
+          }
+          game.socket.emit(SOCKET_CHANNEL, { type: "transit.execute", payload });
+          ui.notifications.info(`Requesting transit to ${destName}...`);
+        }
+      } finally {
+        ACTIVE_PROMPTS.delete(regionKey);
       }
     } catch (err) {
       console.error("[foundry-mayo-mcp] Transit error:", err);

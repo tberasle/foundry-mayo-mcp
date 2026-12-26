@@ -52,16 +52,26 @@ export function assertSafeUploadPath(rawPath) {
   return path;
 }
 
+const ensuredDirs = new Set();
+
+export function clearEnsuredDirsCache() {
+  ensuredDirs.clear();
+}
+
 /**
  * Recursively ensures every directory segment exists under Foundry's "data" source.
+ * Caches verified directory prefixes in-memory to eliminate redundant FilePicker HTTP calls.
  */
 export async function ensureDirectory(rawPath) {
   const path = assertSafeUploadPath(rawPath);
+  if (ensuredDirs.has(path)) return path;
+
   const FP = getFilePicker();
   const segments = path.split("/");
   let current = "";
   for (const seg of segments) {
     current = current ? `${current}/${seg}` : seg;
+    if (ensuredDirs.has(current)) continue;
     try {
       await FP.createDirectory("data", current);
     } catch (err) {
@@ -75,6 +85,7 @@ export async function ensureDirectory(rawPath) {
         }
       }
     }
+    ensuredDirs.add(current);
   }
   return path;
 }
@@ -171,7 +182,7 @@ export function getFolderPath(folder) {
 /**
  * Find or recursively create a nested Foundry sidebar folder path (e.g., "Campaign/Act 1/Starports").
  */
-export async function resolveOrCreateFolder(folderPath, type, { color, createMissing = true } = {}) {
+export async function resolveOrCreateFolder(folderPath, type, { color, createMissing = true, batch, source } = {}) {
   const normalized = normalizeDataPath(folderPath);
   if (!normalized) return null;
 
@@ -193,7 +204,7 @@ export async function resolveOrCreateFolder(folderPath, type, { color, createMis
         name,
         type,
         folder: parentId,
-        flags: mcpGeneratedFlags({ source: "folder" })
+        flags: mcpGeneratedFlags({ batch, source: source ?? "folder" })
       };
       if (color && i === segments.length - 1) {
         folderData.color = color;

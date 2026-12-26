@@ -36,10 +36,14 @@ export function getConfigPaths() {
 export function loadOrCreateConfig(): MayoConfig {
   let stored: StoredConfig = {};
   if (fs.existsSync(CONFIG_FILE)) {
+    const raw = fs.readFileSync(CONFIG_FILE, "utf8").replace(/^\uFEFF/, "");
     try {
-      stored = JSON.parse(fs.readFileSync(CONFIG_FILE, "utf8")) as StoredConfig;
-    } catch {
-      stored = {};
+      stored = JSON.parse(raw) as StoredConfig;
+    } catch (err) {
+      throw new Error(
+        `Failed to parse config file "${CONFIG_FILE}": ${(err as Error).message}. ` +
+          `Fix the JSON syntax (or delete the file intentionally to regenerate a new API key).`
+      );
     }
   }
 

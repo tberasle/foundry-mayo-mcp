@@ -3,8 +3,11 @@
  * If the input already looks like HTML (starts with an HTML tag), it is returned as-is.
  */
 export function markdownToFoundryHtml(input: string): string {
-  // Normalize literal escaped "\n" / "\r\n" sequences (common when JSON strings get double-escaped)
-  const unescaped = String(input ?? "").replace(/\\r\\n/g, "\n").replace(/\\n/g, "\n");
+  const raw = String(input ?? "");
+  // Only unescape literal "\n" / "\r\n" when no real newlines exist (avoids breaking Windows paths like C:\Users\nexus)
+  const unescaped = raw.includes("\n") || raw.includes("\r")
+    ? raw
+    : raw.replace(/\\r\\n/g, "\n").replace(/\\n/g, "\n");
   const trimmed = unescaped.trim();
   if (!trimmed) return "";
   if (/^<(p|h[1-6]|div|ul|ol|blockquote|table|section|article)\b/i.test(trimmed)) {
@@ -14,11 +17,40 @@ export function markdownToFoundryHtml(input: string): string {
   const escapeHtml = (s: string) =>
     s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-  const inline = (s: string) =>
-    escapeHtml(s)
-      .replace(/`([^`]+)`/g, "<code>$1</code>")
-      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+  const isSafeHref = (href: string) => {
+    const h = href.trim();
+    if (!h) return false;
+    if (/^(https?:|mailto:|#)/i.test(h)) return true;
+    return !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(h);
+  };
+
+  const inline = (s: string) => {
+    const codeSpans: string[] = [];
+    let outStr = escapeHtml(s).replace(/`([^`]+)`/g, (_m, code: string) => {
+      const idx = codeSpans.push(`<code>${code}</code>`) - 1;
+      return `\u0000CODE${idx}\u0000`;
+    });
+    outStr = outStr
+      .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, label: string, url: string) => {
+        if (!isSafeHref(url)) return m;
+        return `<a href="${url.replace(/"/g, "&quot;")}">${label}</a>`;
+      })
+      .replace(/\*\*([\s\S]+?)\*\*(?!\*)/g, "<strong>$1</strong>")
       .replace(/\*([^*]+)\*/g, "<em>$1</em>");
+    return outStr.replace(/\u0000CODE(\d+)\u0000/g, (_m, idx: string) => codeSpans[Number(idx)] ?? "");
+  };
+
+  const splitTableRow = (line: string): string[] => {
+    let s = line.trim();
+    if (s.startsWith("|")) s = s.slice(1);
+    if (s.endsWith("|")) s = s.slice(0, -1);
+    return s.split("|").map((c) => c.trim());
+  };
+  const isTableSeparator = (line: string): boolean => {
+    if (!line.includes("|")) return false;
+    const cells = splitTableRow(line);
+    return cells.length > 0 && cells.every((c) => /^:?-{2,}:?$/.test(c));
+  };
 
   const lines = trimmed.split(/\r?\n/);
   const out: string[] = [];
@@ -36,15 +68,34 @@ export function markdownToFoundryHtml(input: string): string {
     }
   };
 
-  for (const rawLine of lines) {
-    const line = rawLine.trim();
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
     if (!line) {
       closeLists();
       continue;
     }
-    if (/^---+$/.test(line)) {
+    if (/^([-*_])(?:\s*\1){2,}$/.test(line)) {
       closeLists();
       out.push("<hr>");
+      continue;
+    }
+    // Pipe tables: header row + separator row + body rows
+    if (
+      line.includes("|") &&
+      i + 1 < lines.length &&
+      isTableSeparator(lines[i + 1].trim())
+    ) {
+      closeLists();
+      const headers = splitTableRow(line);
+      out.push("<table><thead><tr>" + headers.map((h) => `<th>${inline(h)}</th>`).join("") + "</tr></thead><tbody>");
+      i += 2;
+      while (i < lines.length && lines[i].trim().includes("|")) {
+        const cells = splitTableRow(lines[i].trim());
+        out.push("<tr>" + cells.map((c) => `<td>${inline(c)}</td>`).join("") + "</tr>");
+        i++;
+      }
+      out.push("</tbody></table>");
+      i--; // outer loop will increment
       continue;
     }
     const hMatch = /^(#{1,6})\s+(.+)$/.exec(line);

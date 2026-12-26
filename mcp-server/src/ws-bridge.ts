@@ -37,6 +37,10 @@ export class FoundryBridge {
   private foundrySocket: WebSocket | null = null;
   private foundryMeta: FoundrySessionMeta | null = null;
   private proxySocket: WebSocket | null = null;
+  private readonly proxySockets = new Set<WebSocket>();
+  private proxyFoundryConnected = false;
+  private proxyReconnectTimer: NodeJS.Timeout | null = null;
+  private proxyReconnectDelayMs = 1500;
   private mode: "primary" | "proxy" | "stopped" = "stopped";
   private readonly pending = new Map<string, PendingRequest>();
 
@@ -52,7 +56,24 @@ export class FoundryBridge {
     if (this.mode === "primary") {
       return this.foundrySocket !== null && this.foundrySocket.readyState === WebSocket.OPEN;
     }
-    return this.proxySocket !== null && this.proxySocket.readyState === WebSocket.OPEN;
+    return (
+      this.proxySocket !== null &&
+      this.proxySocket.readyState === WebSocket.OPEN &&
+      this.proxyFoundryConnected
+    );
+  }
+
+  private broadcastFoundryStatus(): void {
+    const payload = JSON.stringify({
+      type: "foundry_status",
+      connected: this.isFoundryConnected(),
+      foundryMeta: this.foundryMeta
+    });
+    for (const sock of this.proxySockets) {
+      if (sock.readyState === WebSocket.OPEN) {
+        sock.send(payload);
+      }
+    }
   }
 
   public getSessionInfo() {
@@ -89,21 +110,25 @@ export class FoundryBridge {
   private startPrimaryServer(): Promise<void> {
     return new Promise((resolve, reject) => {
       const useTls = Boolean(this.config.tlsCert && this.config.tlsKey);
-      const server = useTls
-        ? https.createServer({
-            cert: fs.readFileSync(this.config.tlsCert!),
-            key: fs.readFileSync(this.config.tlsKey!)
+      const requestHandler = (_req: http.IncomingMessage, res: http.ServerResponse) => {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            service: "foundry-mayo-mcp",
+            status: "ok",
+            foundryConnected: this.isFoundryConnected()
           })
-        : http.createServer((_req, res) => {
-            res.writeHead(200, { "Content-Type": "application/json" });
-            res.end(
-              JSON.stringify({
-                service: "foundry-mayo-mcp",
-                status: "ok",
-                foundryConnected: this.isFoundryConnected()
-              })
-            );
-          });
+        );
+      };
+      const server = useTls
+        ? https.createServer(
+            {
+              cert: fs.readFileSync(this.config.tlsCert!),
+              key: fs.readFileSync(this.config.tlsKey!)
+            },
+            requestHandler
+          )
+        : http.createServer(requestHandler);
 
       const wss = new WebSocketServer({
         server,
@@ -127,13 +152,21 @@ export class FoundryBridge {
       });
 
       wss.on("connection", (ws) => this.handleIncomingConnection(ws));
-
-      server.once("error", (err) => {
-        wss.close();
-        reject(err);
+      wss.on("error", (err) => {
+        console.error("[foundry-mayo-mcp] WebSocketServer error:", err.message);
       });
 
+      const onStartupError = (err: Error) => {
+        wss.close();
+        reject(err);
+      };
+      server.once("error", onStartupError);
+
       server.listen(this.config.port, this.config.host, () => {
+        server.off("error", onStartupError);
+        server.on("error", (err) => {
+          console.error("[foundry-mayo-mcp] Bridge HTTP/HTTPS server error:", err.message);
+        });
         this.httpServer = server;
         this.wss = wss;
         console.error(
@@ -148,9 +181,15 @@ export class FoundryBridge {
     let authed = false;
     let role: "foundry" | "mcp-proxy" | null = null;
 
+    ws.on("error", (err) => {
+      console.error("[foundry-mayo-mcp] WS client error:", err.message);
+    });
+
     const authTimer = setTimeout(() => {
       if (!authed) {
-        ws.send(JSON.stringify({ type: "auth_error", error: "Authentication timeout" }));
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: "auth_error", error: "Authentication timeout" }));
+        }
         ws.close(4001, "Auth timeout");
       }
     }, 5000);
@@ -181,8 +220,13 @@ export class FoundryBridge {
         role = msg.role === "mcp-proxy" ? "mcp-proxy" : "foundry";
 
         if (role === "foundry") {
-          if (this.foundrySocket && this.foundrySocket !== ws && this.foundrySocket.readyState === WebSocket.OPEN) {
-            this.foundrySocket.close(1000, "Replaced by newer GM session");
+          if (this.foundrySocket && this.foundrySocket !== ws) {
+            const oldSocket = this.foundrySocket;
+            this.foundrySocket = null;
+            this.rejectAllPending("Foundry GM session replaced by newer session.");
+            if (oldSocket.readyState === WebSocket.OPEN || oldSocket.readyState === WebSocket.CONNECTING) {
+              oldSocket.close(4002, "Replaced by newer GM session");
+            }
           }
           this.foundrySocket = ws;
           const meta = (msg.meta ?? {}) as Record<string, unknown>;
@@ -203,9 +247,19 @@ export class FoundryBridge {
           console.error(
             `[foundry-mayo-mcp] Foundry GM connected: "${this.foundryMeta.worldTitle}" (v${this.foundryMeta.foundryVersion}, ${this.foundryMeta.systemId})`
           );
+          this.broadcastFoundryStatus();
+        } else if (role === "mcp-proxy") {
+          this.proxySockets.add(ws);
         }
 
-        ws.send(JSON.stringify({ type: "auth_ok", role, foundryMeta: this.foundryMeta }));
+        ws.send(
+          JSON.stringify({
+            type: "auth_ok",
+            role,
+            foundryConnected: this.isFoundryConnected(),
+            foundryMeta: this.foundryMeta
+          })
+        );
         return;
       }
 
@@ -280,23 +334,60 @@ export class FoundryBridge {
 
     ws.on("close", () => {
       clearTimeout(authTimer);
+      this.proxySockets.delete(ws);
       if (ws === this.foundrySocket) {
         console.error("[foundry-mayo-mcp] Foundry GM session disconnected.");
         this.foundrySocket = null;
         this.foundryMeta = null;
-        for (const [id, entry] of this.pending.entries()) {
-          clearTimeout(entry.timer);
-          this.pending.delete(id);
-          if (entry.proxySocket?.readyState === WebSocket.OPEN) {
-            entry.proxySocket.send(
-              JSON.stringify({ type: "response", id: entry.proxyOriginalId, ok: false, error: "Foundry disconnected" })
-            );
-          } else {
-            entry.reject(new Error("Foundry GM session disconnected mid-request."));
-          }
-        }
+        this.rejectAllPending("Foundry GM session disconnected mid-request.");
+        this.broadcastFoundryStatus();
       }
     });
+  }
+
+  private rejectAllPending(reason: string): void {
+    for (const [id, entry] of this.pending.entries()) {
+      clearTimeout(entry.timer);
+      this.pending.delete(id);
+      if (entry.proxySocket) {
+        if (entry.proxySocket.readyState === WebSocket.OPEN) {
+          entry.proxySocket.send(
+            JSON.stringify({ type: "response", id: entry.proxyOriginalId, ok: false, error: reason })
+          );
+        }
+      } else {
+        entry.reject(new Error(reason));
+      }
+    }
+  }
+
+  private scheduleProxyReconnect(): void {
+    if (this.mode !== "proxy" || this.proxyReconnectTimer) return;
+    const delay = this.proxyReconnectDelayMs;
+    this.proxyReconnectDelayMs = Math.min(this.proxyReconnectDelayMs * 1.5, 15000);
+    this.proxyReconnectTimer = setTimeout(async () => {
+      this.proxyReconnectTimer = null;
+      if (this.mode !== "proxy") return;
+      try {
+        await this.startPrimaryServer();
+        this.mode = "primary";
+        this.proxyReconnectDelayMs = 1500;
+        console.error("[foundry-mayo-mcp] Promoted from proxy to primary bridge server.");
+      } catch (err: unknown) {
+        const code = (err as NodeJS.ErrnoException)?.code;
+        if (code === "EADDRINUSE") {
+          try {
+            await this.startProxyClient();
+            this.proxyReconnectDelayMs = 1500;
+          } catch {
+            this.scheduleProxyReconnect();
+          }
+        } else {
+          this.scheduleProxyReconnect();
+        }
+      }
+    }, delay);
+    this.proxyReconnectTimer.unref?.();
   }
 
   private startProxyClient(): Promise<void> {
@@ -309,6 +400,17 @@ export class FoundryBridge {
       });
 
       let settled = false;
+      const authTimer = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          try {
+            ws.terminate();
+          } catch {
+            // ignore
+          }
+          reject(new Error(`Proxy authentication timed out against ${url}`));
+        }
+      }, 5000);
 
       ws.on("open", () => {
         ws.send(JSON.stringify({ type: "auth", role: "mcp-proxy", apiKey: this.config.apiKey }));
@@ -322,17 +424,23 @@ export class FoundryBridge {
           return;
         }
         if (msg.type === "auth_ok") {
+          clearTimeout(authTimer);
           this.proxySocket = ws;
-          if (msg.foundryMeta) {
-            this.foundryMeta = msg.foundryMeta as FoundrySessionMeta;
-          }
+          this.proxyFoundryConnected = Boolean(msg.foundryConnected ?? msg.foundryMeta);
+          this.foundryMeta = (msg.foundryMeta as FoundrySessionMeta) ?? null;
           if (!settled) {
             settled = true;
             resolve();
           }
           return;
         }
+        if (msg.type === "foundry_status") {
+          this.proxyFoundryConnected = Boolean(msg.connected);
+          this.foundryMeta = (msg.foundryMeta as FoundrySessionMeta) ?? null;
+          return;
+        }
         if (msg.type === "auth_error") {
+          clearTimeout(authTimer);
           const err = new Error(`Proxy auth failed: ${String(msg.error)}`);
           if (!settled) {
             settled = true;
@@ -351,6 +459,7 @@ export class FoundryBridge {
       });
 
       ws.on("error", (err) => {
+        clearTimeout(authTimer);
         if (!settled) {
           settled = true;
           reject(err);
@@ -358,8 +467,15 @@ export class FoundryBridge {
       });
 
       ws.on("close", () => {
+        clearTimeout(authTimer);
         if (this.proxySocket === ws) {
           this.proxySocket = null;
+          this.proxyFoundryConnected = false;
+          this.foundryMeta = null;
+          this.rejectAllPending("Primary MCP bridge disconnected mid-request.");
+          if (this.mode === "proxy") {
+            this.scheduleProxyReconnect();
+          }
         }
       });
     });
@@ -393,8 +509,17 @@ export class FoundryBridge {
 
   public async close(): Promise<void> {
     this.mode = "stopped";
+    if (this.proxyReconnectTimer) {
+      clearTimeout(this.proxyReconnectTimer);
+      this.proxyReconnectTimer = null;
+    }
+    this.rejectAllPending("Bridge shutting down.");
     this.foundrySocket?.close();
     this.proxySocket?.close();
+    for (const sock of this.proxySockets) {
+      sock.close();
+    }
+    this.proxySockets.clear();
     this.wss?.close();
     this.httpServer?.close();
   }

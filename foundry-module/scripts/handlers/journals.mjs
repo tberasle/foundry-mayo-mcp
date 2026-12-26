@@ -13,6 +13,7 @@ export const journalHandlers = {
       name: j.name,
       folder: j.folder ? getFolderPath(j.folder) : null,
       folderId: j.folder?.id ?? null,
+      ownership: j.ownership ?? null,
       pages: j.pages.map((p) => ({ id: p.id, name: p.name, type: p.type, sort: p.sort }))
     }));
   },
@@ -28,6 +29,7 @@ export const journalHandlers = {
       uuid: j.uuid,
       name: j.name,
       folder: j.folder ? getFolderPath(j.folder) : null,
+      ownership: j.ownership ?? null,
       pages: j.pages.contents
         .sort((a, b) => (a.sort ?? 0) - (b.sort ?? 0))
         .map((p) => ({
@@ -75,13 +77,14 @@ export const journalHandlers = {
     if (!name) throw new Error("name is required");
     let folderId = null;
     if (folderPath) {
-      const folder = await resolveOrCreateFolder(folderPath, "JournalEntry", { createMissing: true });
+      const folder = await resolveOrCreateFolder(folderPath, "JournalEntry", { createMissing: true, batch, source });
       folderId = folder?.id ?? null;
     }
 
     const pageDocs = (pages ?? []).map((p, idx) => ({
       name: p.name || `Page ${idx + 1}`,
       type: p.type || "text",
+      ...(p.sort !== undefined ? { sort: Number(p.sort) } : {}),
       ...(p.type === "image"
         ? { src: p.src, image: { caption: p.caption ?? "" } }
         : { text: { content: p.contentHtml ?? "", format: 1 } })
@@ -104,7 +107,7 @@ export const journalHandlers = {
     };
   },
 
-  "journals.upsert_page": async ({ journalId, pageId, pageName, contentHtml, type = "text", src } = {}) => {
+  "journals.upsert_page": async ({ journalId, pageId, pageName, contentHtml, type = "text", src, sort } = {}) => {
     const journal =
       game.journal.get(journalId) ??
       game.journal.find((e) => e.name.toLowerCase() === String(journalId).toLowerCase());
@@ -120,6 +123,7 @@ export const journalHandlers = {
       if (pageName) update.name = pageName;
       if (contentHtml !== undefined) update["text.content"] = contentHtml;
       if (src !== undefined) update.src = src;
+      if (sort !== undefined) update.sort = Number(sort);
       await existing.update(update);
       return { action: "updated", journalId: journal.id, pageId: existing.id, name: existing.name };
     }
@@ -128,10 +132,43 @@ export const journalHandlers = {
       {
         name: pageName || "New Page",
         type,
+        ...(sort !== undefined ? { sort: Number(sort) } : {}),
         ...(type === "image" ? { src } : { text: { content: contentHtml ?? "", format: 1 } })
       }
     ]);
     return { action: "created", journalId: journal.id, pageId: created.id, name: created.name };
+  },
+
+  "journals.update": async ({ journalId, name, folderPath, ownership } = {}) => {
+    const j =
+      game.journal.get(journalId) ??
+      game.journal.find((e) => e.name.toLowerCase() === String(journalId).toLowerCase());
+    if (!j) throw new Error(`JournalEntry not found: "${journalId}"`);
+
+    const updates = {};
+    if (name !== undefined) updates.name = String(name);
+    if (folderPath !== undefined) {
+      if (folderPath === null || folderPath === "") {
+        updates.folder = null;
+      } else {
+        const folder = await resolveOrCreateFolder(folderPath, "JournalEntry", { createMissing: true });
+        updates.folder = folder?.id ?? null;
+      }
+    }
+    if (ownership && typeof ownership === "object") {
+      updates.ownership = ownership;
+    }
+    if (Object.keys(updates).length > 0) {
+      await j.update(updates);
+    }
+
+    return {
+      id: j.id,
+      uuid: j.uuid,
+      name: j.name,
+      folder: j.folder ? getFolderPath(j.folder) : null,
+      ownership: j.ownership ?? null
+    };
   },
 
   "journals.delete": async ({ journalId } = {}) => {
