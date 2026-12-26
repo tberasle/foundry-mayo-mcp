@@ -3,6 +3,7 @@ import { mcpGeneratedFlags, normalizeDataPath, resolveOrCreateFolder, resolveSce
 import {
   formatCompendiumSummary,
   getByPath,
+  getDefaultCurrencyDenomination,
   stripFoundryBookkeeping
 } from "../formatters.mjs";
 
@@ -417,7 +418,7 @@ export const compendiumHandlers = {
       quantity: Number(quantity ?? 1),
       ...(weight !== undefined ? { weight: typeof weight === "number" ? { value: weight, units: "lb" } : weight } : {}),
       ...(price !== undefined
-        ? { price: typeof price === "number" ? { value: price, denomination: "gp" } : price }
+        ? { price: typeof price === "number" ? { value: price, denomination: getDefaultCurrencyDenomination() } : price }
         : {}),
       ...(rarity !== undefined ? { rarity: String(rarity) } : {}),
       ...(subtype ? { type: { value: String(subtype) } } : {}),

@@ -186,6 +186,22 @@ export const regionHandlers = {
     };
   },
 
+  "regions.update": async ({ sceneId, regionId, updates, behaviorUpdates } = {}) => {
+    const scene = resolveScene(sceneId);
+    const region = scene.regions.get(regionId);
+    if (!region) throw new Error(`Region "${regionId}" not found on scene "${scene.name}".`);
+    if (updates && typeof updates === "object" && Object.keys(updates).length > 0) {
+      await region.update(updates);
+    }
+    if (Array.isArray(behaviorUpdates) && behaviorUpdates.length > 0) {
+      await region.updateEmbeddedDocuments("RegionBehavior", behaviorUpdates);
+    }
+    return {
+      sceneId: scene.id,
+      region: summarizeRegion(region)
+    };
+  },
+
   "regions.delete": async ({ sceneId, regionIds } = {}) => {
     const scene = resolveScene(sceneId);
     const ids = Array.isArray(regionIds) ? regionIds : [regionIds].filter(Boolean);

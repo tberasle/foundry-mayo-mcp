@@ -304,13 +304,31 @@ function extractItemUses(sys) {
   return out;
 }
 
+/**
+ * Detect the active dnd5e default currency denomination (e.g. "cr" in Dark Matter 5e, "gp" in standard 5e).
+ */
+export function getDefaultCurrencyDenomination() {
+  const dnd5e = globalThis.CONFIG?.DND5E;
+  if (typeof dnd5e?.defaultCurrency === "string" && dnd5e.defaultCurrency) {
+    return dnd5e.defaultCurrency;
+  }
+  const currencies = dnd5e?.currencies;
+  if (currencies && typeof currencies === "object") {
+    if ("gp" in currencies) return "gp";
+    if ("cr" in currencies) return "cr";
+    const first = Object.keys(currencies)[0];
+    if (first) return first;
+  }
+  return "gp";
+}
+
 function extractItemPrice(sys) {
   const p = sys?.price;
   if (!p || typeof p !== "object") return undefined;
   if (p.value === undefined || p.value === null || p.value === 0) return undefined;
   return {
     value: p.value,
-    denomination: p.denomination ?? "gp"
+    denomination: p.denomination ?? getDefaultCurrencyDenomination()
   };
 }
 
@@ -471,8 +489,14 @@ export function formatDnd5eActorState(actor) {
           mode: isys.preparation.mode,
           prepared: Boolean(isys.preparation.prepared)
         };
-      } else if (isys.prepared !== undefined) {
-        out.prepared = Boolean(isys.prepared);
+      } else if (isys.prepared !== undefined || isys.method) {
+        if (isys.method) {
+          out.prepared = { method: isys.method, prepared: isys.prepared ?? 0 };
+        } else if (typeof isys.prepared === "number") {
+          out.prepared = isys.prepared;
+        } else {
+          out.prepared = Boolean(isys.prepared);
+        }
       }
     }
     const price = extractItemPrice(isys);
@@ -523,9 +547,11 @@ const STANDARD_SYS_KEYS = new Set([
   "abilities",
   "attributes",
   "bonuses",
+  "conditions",
   "crew",
   "currency",
   "details",
+  "identifier",
   "passengers",
   "resources",
   "scale",
@@ -587,6 +613,34 @@ export function extractShipSummary(sys = {}, { includeTraits = true } = {}) {
   }
   if (Object.keys(extra).length > 0) ship.extra = extra;
   return ship;
+}
+
+function formatStatblockMovement(mov) {
+  if (!mov) return null;
+  if (mov.speeds && typeof mov.speeds === "object") {
+    return {
+      units: mov.units ?? null,
+      hover: Boolean(mov.hover),
+      speeds: toPlainJson(mov.speeds),
+      ...(mov.ignoredDifficultTerrain
+        ? { ignoredDifficultTerrain: toPlainJson(mov.ignoredDifficultTerrain) }
+        : {}),
+      ...(mov.special ? { special: mov.special } : {})
+    };
+  }
+  return toPlainJson(mov);
+}
+
+function formatStatblockSenses(senses) {
+  if (!senses) return null;
+  if (senses.ranges && typeof senses.ranges === "object") {
+    return {
+      units: senses.units ?? null,
+      ranges: toPlainJson(senses.ranges),
+      ...(senses.special ? { special: senses.special } : {})
+    };
+  }
+  return toPlainJson(senses);
 }
 
 /**
@@ -666,8 +720,8 @@ export function formatDnd5eActorStatblock(actor) {
         }
       : null,
     ac: sys.attributes?.ac?.value ?? sys.attributes?.ac?.override ?? sys.attributes?.ac?.flat ?? null,
-    speed: sys.attributes?.movement ? toPlainJson(sys.attributes.movement) : null,
-    senses: sys.attributes?.senses ? toPlainJson(sys.attributes.senses) : null,
+    speed: formatStatblockMovement(sys.attributes?.movement),
+    senses: formatStatblockSenses(sys.attributes?.senses),
     abilities,
     proficientSkills,
     traits,

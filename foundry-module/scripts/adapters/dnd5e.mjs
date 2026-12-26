@@ -268,29 +268,43 @@ export class Dnd5eSystemAdapter extends BaseSystemAdapter {
 
     if (shorthand.ac !== undefined) {
       out.attributes = out.attributes ?? {};
-      out.attributes.ac =
-        typeof shorthand.ac === "number"
-          ? isDnd5eV6()
-            ? { override: shorthand.ac }
-            : { flat: shorthand.ac, calc: "flat" }
-          : shorthand.ac;
+      if (typeof shorthand.ac === "number") {
+        out.attributes.ac = isDnd5eV6()
+          ? { override: shorthand.ac }
+          : { flat: shorthand.ac, calc: "flat" };
+      } else if (
+        isDnd5eV6() &&
+        shorthand.ac &&
+        typeof shorthand.ac === "object" &&
+        shorthand.ac.flat !== undefined &&
+        shorthand.ac.override === undefined &&
+        (shorthand.ac.calc === "flat" || !Array.isArray(shorthand.ac.calcs))
+      ) {
+        const acObj = { ...shorthand.ac, override: shorthand.ac.flat };
+        delete acObj.calc;
+        out.attributes.ac = acObj;
+      } else {
+        out.attributes.ac = shorthand.ac;
+      }
     }
 
     if (shorthand.speed !== undefined) {
       out.attributes = out.attributes ?? {};
       if (isDnd5eV6()) {
         if (typeof shorthand.speed === "number") {
-          out.attributes.movement = { speeds: { walk: shorthand.speed }, units: "ft" };
+          out.attributes.movement = { speeds: { walk: String(shorthand.speed) }, units: "ft" };
         } else if (typeof shorthand.speed === "object") {
-          const speeds =
-            shorthand.speed.speeds && typeof shorthand.speed.speeds === "object"
-              ? { ...shorthand.speed.speeds }
-              : {};
+          const speeds = {};
+          if (shorthand.speed.speeds && typeof shorthand.speed.speeds === "object") {
+            for (const [k, v] of Object.entries(shorthand.speed.speeds)) {
+              speeds[k] = typeof v === "number" ? String(v) : v;
+            }
+          }
           const mov = { units: "ft" };
           for (const [k, v] of Object.entries(shorthand.speed)) {
             if (k === "speeds") continue;
             if (MOVEMENT_SPEED_KEYS.has(k)) {
-              speeds[k] = v;
+              speeds[k] = typeof v === "number" ? String(v) : v;
             } else {
               mov[k] = v;
             }
@@ -340,8 +354,10 @@ export class Dnd5eSystemAdapter extends BaseSystemAdapter {
         }
         if (shorthand.spellcasting.level !== undefined) {
           const casterLevel = Number(shorthand.spellcasting.level);
-          out.details = out.details ?? {};
-          out.details.spellLevel = casterLevel;
+          if (!isDnd5eV6()) {
+            out.details = out.details ?? {};
+            out.details.spellLevel = casterLevel;
+          }
           out.attributes.spell = { ...(out.attributes.spell ?? {}), level: casterLevel };
         }
         if (shorthand.spellcasting.slots && typeof shorthand.spellcasting.slots === "object") {
@@ -549,8 +565,8 @@ export class Dnd5eSystemAdapter extends BaseSystemAdapter {
                     value: Number(spec.activationCost ?? 1)
                   },
                   range: isRanged
-                    ? { value: Number(spec.range ?? 60), units: "ft" }
-                    : { value: Number(spec.reach ?? 5), units: "ft" },
+                    ? { value: Number(spec.range ?? 60), units: "ft", override: true }
+                    : { value: Number(spec.reach ?? 5), units: "ft", override: true },
                   attack: attackConfig,
                   damage: {
                     parts: parsedParts

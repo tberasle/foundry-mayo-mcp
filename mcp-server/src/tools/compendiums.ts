@@ -10,7 +10,7 @@ export function registerCompendiumTools(server: McpServer, bridge: FoundryBridge
     "foundry_list_compendiums",
     "List all installed Compendium packs (including D&D 5e SRD, Dark Matter 5e, and custom world compendiums).",
     {
-      type: z.enum(["Actor", "Item", "JournalEntry", "Scene", "RollTable", "Macro"]).optional()
+      type: z.enum(["Actor", "Item", "JournalEntry", "Scene", "RollTable", "Macro", "Playlist", "ActiveEffect"]).optional()
     },
     async (params) => jsonResult(await bridge.request("compendiums.list", params))
   );
@@ -21,7 +21,7 @@ export function registerCompendiumTools(server: McpServer, bridge: FoundryBridge
     {
       query: z.string().optional().describe("Name substring to search for"),
       packId: z.string().optional().describe("Specific compendium collection ID (e.g., 'mage-hand-press-dark-matter.monsters')"),
-      type: z.enum(["Actor", "Item", "JournalEntry", "Scene", "RollTable", "Macro"]).optional(),
+      type: z.enum(["Actor", "Item", "JournalEntry", "Scene", "RollTable", "Macro", "Playlist", "ActiveEffect"]).optional(),
       limit: z.number().int().min(1).max(2000).optional(),
       fields: z
         .array(z.string())
@@ -53,7 +53,7 @@ export function registerCompendiumTools(server: McpServer, bridge: FoundryBridge
     {
       label: z.string().describe("Display name of the compendium pack (e.g., 'DarkMatter Generated')"),
       name: z.string().optional().describe("Optional machine slug (auto-generated from label if omitted)"),
-      type: z.enum(["Actor", "Item", "JournalEntry", "Scene", "RollTable", "Macro"]).default("Actor"),
+      type: z.enum(["Actor", "Item", "JournalEntry", "Scene", "RollTable", "Macro", "Playlist", "ActiveEffect"]).default("Actor"),
       system: z.string().optional().describe("Optional system ID (defaults to current world system, e.g., 'dnd5e')"),
       folderName: z.string().optional().describe("Optional Compendium sidebar folder name to organize related packs together"),
       folderColor: z.string().optional().describe("Optional hex color for newly created Compendium sidebar folder")

@@ -62,6 +62,18 @@ export const customHandlers = {
     return { id: created.id, name: created.name, type: created.type, action: "created" };
   },
 
+  "macros.delete": async ({ macroId, macroName } = {}) => {
+    const macro =
+      (macroId ? game.macros.get(macroId) : null) ??
+      (macroName
+        ? game.macros.find((m) => m.name.toLowerCase() === String(macroName).toLowerCase())
+        : null);
+    if (!macro) throw new Error(`Macro not found: "${macroId ?? macroName}"`);
+    const info = { id: macro.id, name: macro.name };
+    await macro.delete();
+    return { deleted: true, ...info };
+  },
+
   /**
    * Controlled escape hatch for custom Foundry v14 API calls not yet wrapped as dedicated tools.
    * Explicitly disabled by default unless the GM enables "Allow Custom Script Execution" in Module Settings.

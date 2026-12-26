@@ -52,6 +52,18 @@ export const tokenHandlers = {
       const tokenX = shouldCenter ? Math.round(pos.x - (tokW * gridSize) / 2) : pos.x;
       const tokenY = shouldCenter ? Math.round(pos.y - (tokH * gridSize) / 2) : pos.y;
 
+      const supportsLevel = Boolean(
+        globalThis.CONFIG?.Token?.documentClass?.schema?.fields &&
+          "level" in globalThis.CONFIG.Token.documentClass.schema.fields
+      );
+      const targetLevel =
+        supportsLevel && scene.levels?.size
+          ? (item.level ? scene.levels.get(item.level) : null) ??
+            scene.levels.get(scene.initialLevel) ??
+            scene.levels.contents[0] ??
+            null
+          : null;
+
       const overrides = {
         x: tokenX,
         y: tokenY,
@@ -59,7 +71,11 @@ export const tokenHandlers = {
         ...(item.hidden !== undefined ? { hidden: Boolean(item.hidden) } : {}),
         ...(item.disposition !== undefined ? { disposition: Number(item.disposition) } : {}),
         ...(item.elevation !== undefined ? { elevation: Number(item.elevation) } : {}),
-        ...(item.rotation !== undefined ? { rotation: Number(item.rotation) } : {})
+        ...(item.rotation !== undefined ? { rotation: Number(item.rotation) } : {}),
+        ...(targetLevel ? { level: targetLevel.id } : {}),
+        ...(targetLevel && item.elevation === undefined && Number.isFinite(Number(targetLevel.elevation?.bottom))
+          ? { elevation: Number(targetLevel.elevation.bottom) }
+          : {})
       };
 
       const protoDoc = await actor.getTokenDocument(overrides);

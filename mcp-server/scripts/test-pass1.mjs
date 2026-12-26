@@ -10,6 +10,7 @@ import {
   formatCompendiumSummary,
   formatDnd5eActorState,
   formatDnd5eActorStatblock,
+  getDefaultCurrencyDenomination,
   htmlToPlainText,
   parseSinceMs,
   resolveNotePreset,
@@ -716,7 +717,8 @@ test("Dnd5eSystemAdapter maps shorthand for dnd5e 6.x and preserves legacy 5.x",
     globalThis.foundry = {
       utils: {
         deepClone: (v) => structuredClone(v),
-        mergeObject: (a, b) => ({ ...(a ?? {}), ...(b ?? {}) })
+        mergeObject: (a, b) => ({ ...(a ?? {}), ...(b ?? {}) }),
+        randomID: () => "act1234567890abc"
       }
     };
     globalThis.CONFIG = {};
@@ -727,28 +729,57 @@ test("Dnd5eSystemAdapter maps shorthand for dnd5e 6.x and preserves legacy 5.x",
       shorthand: {
         ac: 15,
         speed: { walk: 30, fly: 60, hover: true },
-        senses: { darkvision: 60, special: "radar" }
+        senses: { darkvision: 60, special: "radar" },
+        spellcasting: { ability: "int", level: 9 }
       }
     });
     assert.deepEqual(v6.system.attributes.ac, { override: 15 });
     assert.deepEqual(v6.system.attributes.movement, {
       units: "ft",
       hover: true,
-      speeds: { walk: 30, fly: 60 }
+      speeds: { walk: "30", fly: "60" }
     });
     assert.deepEqual(v6.system.attributes.senses, {
       units: "ft",
       special: "radar",
       ranges: { darkvision: 60 }
     });
+    assert.deepEqual(v6.system.attributes.spell, { level: 9 });
+    assert.equal(v6.system.details?.spellLevel, undefined);
+
+    const v6LegacyAcObj = adapter.buildActorData({
+      name: "Test V6 Legacy AC Object",
+      shorthand: { ac: { flat: 15, calc: "flat" } }
+    });
+    assert.deepEqual(v6LegacyAcObj.system.attributes.ac, { flat: 15, override: 15 });
+    assert.equal("calc" in v6LegacyAcObj.system.attributes.ac, false);
 
     const v6NumSpeed = adapter.buildActorData({
       name: "Test V6 Numeric Speed",
       shorthand: { speed: 40 }
     });
     assert.deepEqual(v6NumSpeed.system.attributes.movement, {
-      speeds: { walk: 40 },
+      speeds: { walk: "40" },
       units: "ft"
+    });
+
+    const v6ExplicitSpeeds = adapter.buildActorData({
+      name: "Test V6 Explicit Speeds",
+      shorthand: { speed: { speeds: { walk: 25, swim: "30" } } }
+    });
+    assert.deepEqual(v6ExplicitSpeeds.system.attributes.movement, {
+      units: "ft",
+      speeds: { walk: "25", swim: "30" }
+    });
+
+    const v6RsakItems = adapter.buildItemsFromActions([
+      { name: "Arc Bolt", kind: "rsak", range: 120, toHit: 7, damage: { number: 2, denomination: 10, type: "force" } }
+    ]);
+    assert.equal(v6RsakItems[0].type, "feat");
+    assert.deepEqual(v6RsakItems[0].system.activities.act1234567890abc.range, {
+      value: 120,
+      units: "ft",
+      override: true
     });
 
     globalThis.game = { system: { version: "5.3.3" } };
@@ -757,7 +788,8 @@ test("Dnd5eSystemAdapter maps shorthand for dnd5e 6.x and preserves legacy 5.x",
       shorthand: {
         ac: 15,
         speed: { walk: 30, fly: 60, hover: true },
-        senses: { darkvision: 60, special: "radar" }
+        senses: { darkvision: 60, special: "radar" },
+        spellcasting: { ability: "int", level: 9 }
       }
     });
     assert.deepEqual(v5.system.attributes.ac, { flat: 15, calc: "flat" });
@@ -772,6 +804,8 @@ test("Dnd5eSystemAdapter maps shorthand for dnd5e 6.x and preserves legacy 5.x",
       darkvision: 60,
       special: "radar"
     });
+    assert.equal(v5.system.details.spellLevel, 9);
+    assert.deepEqual(v5.system.attributes.spell, { level: 9 });
   } finally {
     globalThis.game = prevGame;
     globalThis.foundry = prevFoundry;
@@ -783,14 +817,33 @@ test("dnd5e 6.x formatters read ac.override and movement.speeds cleanly", () => 
   const shipV6 = {
     type: "mage-hand-press-dark-matter.ship",
     system: {
+      identifier: "",
+      conditions: {},
       attributes: {
         ac: { override: 16 },
         hp: { value: 90, max: 100 },
-        movement: { units: "ft", speeds: { walk: 3000, fly: 1500 } }
+        movement: {
+          units: "ft",
+          hover: false,
+          speeds: { walk: 3000, fly: 1500 },
+          walk: 3000,
+          fly: 1500,
+          multiplier: 1,
+          max: 3000,
+          slowed: false
+        },
+        senses: {
+          units: "ft",
+          special: "long-range",
+          ranges: { darkvision: 60 },
+          darkvision: 60
+        }
       },
       traits: { size: "mega-transport" }
     },
-    items: [],
+    items: [
+      { id: "sp1", name: "Starlight Pulse", type: "spell", system: { method: "spell", prepared: 2 } }
+    ],
     effects: []
   };
   const state = formatDnd5eActorState(shipV6);
@@ -799,8 +852,39 @@ test("dnd5e 6.x formatters read ac.override and movement.speeds cleanly", () => 
 
   assert.equal(state.ac, 16);
   assert.equal(statblock.ac, 16);
+  assert.deepEqual(state.items[0].prepared, { method: "spell", prepared: 2 });
   assert.deepEqual(shipSummary.movement, { walk: 3000, fly: 1500, units: "ft" });
   assert.deepEqual(state.ship.movement, { walk: 3000, fly: 1500, units: "ft" });
+  assert.equal("extra" in shipSummary, false);
+  assert.deepEqual(statblock.speed, {
+    units: "ft",
+    hover: false,
+    speeds: { walk: 3000, fly: 1500 }
+  });
+  assert.deepEqual(statblock.senses, {
+    units: "ft",
+    ranges: { darkvision: 60 },
+    special: "long-range"
+  });
+});
+
+test("getDefaultCurrencyDenomination detects Dark Matter cr vs standard gp", () => {
+  const prevConfig = globalThis.CONFIG;
+  try {
+    globalThis.CONFIG = undefined;
+    assert.equal(getDefaultCurrencyDenomination(), "gp");
+
+    globalThis.CONFIG = { DND5E: { currencies: { cr: {} } } };
+    assert.equal(getDefaultCurrencyDenomination(), "cr");
+
+    globalThis.CONFIG = { DND5E: { currencies: { gp: {}, sp: {}, cp: {} } } };
+    assert.equal(getDefaultCurrencyDenomination(), "gp");
+
+    globalThis.CONFIG = { DND5E: { defaultCurrency: "cr", currencies: { gp: {}, cr: {} } } };
+    assert.equal(getDefaultCurrencyDenomination(), "cr");
+  } finally {
+    globalThis.CONFIG = prevConfig;
+  }
 });
 
 test("query-compendium DEFAULT_PACKS targets Dark Matter 2.2.0 packs", () => {
