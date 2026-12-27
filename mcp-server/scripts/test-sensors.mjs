@@ -4,11 +4,13 @@ import {
   DEFAULT_SCALE_RANGES,
   FOG_COLORS_LOCKED,
   FOG_COLORS_UNLOCKED,
+  _clearSweepTimersForTests,
   buildShipTokenVisionUpdate,
   computeEffectiveRanges,
   configureSpaceSceneVision,
   detectSpaceSceneScale,
   evaluateSweepTargets,
+  getTokenFacingBearing,
   performSensorSweep,
   resolveShipSensorProfile,
   setStarmapUnlocked,
@@ -422,4 +424,91 @@ test("7. Sector charts disable active sweeps (sweepsEnabled: false & performSens
     shouldBlockSectorShipMovement({ isGM: false, settingEnabled: false, scene: sectorScene, tokenDoc: mockShipToken, changes: { x: 200 } }),
     false
   );
+});
+
+test("8. getTokenFacingBearing & live-facing 60° cone sweeps follow ship rotation without mutating rotation", async () => {
+  // Dark Matter nose-down (South) token convention: 0°->180° S, 90°->270° W, 180°->0° N, 270°->90° E
+  assert.equal(getTokenFacingBearing({ rotation: 0 }), 180);
+  assert.equal(getTokenFacingBearing({ rotation: 90 }), 270);
+  assert.equal(getTokenFacingBearing({ rotation: 180 }), 0);
+  assert.equal(getTokenFacingBearing({ rotation: 270 }), 90);
+  assert.equal(getTokenFacingBearing({ rotation: 45 }), 225);
+  assert.equal(
+    getTokenFacingBearing({ rotation: 0 }, { flags: { [MODULE_ID]: { sensors: { facingOffset: 180 } } } }),
+    0
+  );
+
+  const freelancer = {
+    id: "ship1",
+    name: "Freelancer",
+    type: "mage-hand-press-dark-matter.ship",
+    hasPlayerOwner: true,
+    items: [],
+    flags: {}
+  };
+  const updates = [];
+  const shipToken = {
+    id: "tok_ship",
+    name: "Freelancer",
+    actorId: "ship1",
+    actor: freelancer,
+    x: 1000,
+    y: 1000,
+    width: 1,
+    height: 1,
+    rotation: 270, // facing East (90° compass)
+    disposition: 1,
+    hidden: false,
+    sight: { enabled: true, range: 20, angle: 360, visionMode: "basic", attenuation: 0.15 },
+    light: { bright: 20, dim: 25, angle: 360, alpha: 0, color: null, attenuation: 0.35, luminosity: 0.5 },
+    detectionModes: [],
+    async update(patch) {
+      updates.push(patch);
+    }
+  };
+  const eastTarget = { id: "east", name: "East Contact", x: 2000, y: 1000, width: 1, height: 1, hidden: false, disposition: -1 };
+  const westTarget = { id: "west", name: "West Contact", x: 0, y: 1000, width: 1, height: 1, hidden: false, disposition: -1 };
+  const northTarget = { id: "north", name: "North Contact", x: 1000, y: 0, width: 1, height: 1, hidden: false, disposition: -1 };
+  const allTokens = [shipToken, eastTarget, westTarget, northTarget];
+  const systemScene = {
+    id: "sys1",
+    name: "Test — System",
+    grid: { units: "AU", distance: 1, size: 100 },
+    flags: {},
+    tokens: {
+      get: (id) => allTokens.find((t) => t.id === id) ?? null,
+      find: (fn) => allTokens.find(fn) ?? null,
+      contents: allTokens
+    }
+  };
+
+  globalThis.foundry = { utils: { deepClone: (x) => structuredClone(x) } };
+  globalThis.game = {
+    version: "14.371",
+    user: { isGM: true, id: "gm" },
+    users: { activeGM: { id: "gm" }, contents: [{ id: "gm", isGM: true }] },
+    actors: { get: (id) => (id === "ship1" ? freelancer : null) },
+    scenes: { get: (id) => (id === "sys1" ? systemScene : null), active: systemScene },
+    settings: { get: (_mod, key) => (key === "enableSessionLogging" ? false : true) },
+    socket: { emit: () => {} }
+  };
+  globalThis.ui = { notifications: { info: () => {}, warn: () => {} } };
+
+  try {
+    // Facing East (rotation 270 -> bearing 90)
+    const eastSweep = await performSensorSweep({ sceneId: "sys1", tokenId: "tok_ship", pattern: "cone" });
+    assert.equal(eastSweep.coneBearing, 90);
+    assert.deepEqual(eastSweep.results.visibleContacts.map((c) => c.id), ["east"]);
+    assert.ok(updates.length >= 1);
+    assert.equal("rotation" in updates[0], false);
+
+    // Rotate live token to face North (rotation 180 -> bearing 0)
+    shipToken.rotation = 180;
+    const northSweep = await performSensorSweep({ sceneId: "sys1", tokenId: "tok_ship", pattern: "cone" });
+    assert.equal(northSweep.coneBearing, 0);
+    assert.deepEqual(northSweep.results.visibleContacts.map((c) => c.id), ["north"]);
+    assert.equal("rotation" in updates[1], false);
+  } finally {
+    _clearSweepTimersForTests();
+  }
 });

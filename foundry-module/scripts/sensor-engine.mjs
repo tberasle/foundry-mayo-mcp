@@ -43,6 +43,22 @@ function normalizeDeg(deg) {
   return ((Number(deg) % 360) + 360) % 360;
 }
 
+export function _clearSweepTimersForTests() {
+  for (const timer of ACTIVE_SWEEP_TIMERS.values()) {
+    clearTimeout(timer);
+  }
+  ACTIVE_SWEEP_TIMERS.clear();
+}
+
+/**
+ * Converts a Foundry token's rotation into compass bearing (0°=N, 90°=E, 180°=S, 270°=W).
+ * Dark Matter 5e ship tokens are nose-down (South) at rotation 0°.
+ */
+export function getTokenFacingBearing(tokenDoc, actor = tokenDoc?.actor) {
+  const facingOffset = Number(actor?.flags?.[MODULE_ID]?.sensors?.facingOffset ?? 0) || 0;
+  return normalizeDeg(Number(tokenDoc?.rotation ?? 0) + 180 + facingOffset);
+}
+
 function compassLabel(bearingDeg) {
   const idx = Math.round(normalizeDeg(bearingDeg) / 45) % 8;
   return COMPASS_LABELS[idx];
@@ -845,10 +861,15 @@ export async function performSensorSweep({
 
   const isCone = pattern === "cone";
   const coneAngle = isCone ? 60 : 360;
-  const resolvedBearing =
-    coneBearing !== undefined && Number.isFinite(Number(coneBearing))
-      ? normalizeDeg(coneBearing)
-      : normalizeDeg(Number(tokenDoc.rotation ?? 0) + 180);
+  const hasExplicitBearing =
+    coneBearing !== undefined &&
+    coneBearing !== null &&
+    coneBearing !== "" &&
+    Number.isFinite(Number(coneBearing));
+  const resolvedBearing = hasExplicitBearing
+    ? normalizeDeg(coneBearing)
+    : getTokenFacingBearing(tokenDoc, shipActor);
+  const facingOffset = Number(shipActor?.flags?.[MODULE_ID]?.sensors?.facingOffset ?? 0) || 0;
   const sweepRadius = isCone ? ranges.coneRange : ranges.activeRange;
   const gridSize = Number(scene.grid?.size ?? 100);
   const gridDistance = Number(scene.grid?.distance ?? 1) || 1;
@@ -887,8 +908,13 @@ export async function performSensorSweep({
   playSensorPulseVfx(pulsePayload);
   game?.socket?.emit?.(SOCKET_CHANNEL, { type: "sensor.pulse", payload: pulsePayload });
 
-  // Temporarily expand token vision & light so fog explores across the sweep
-  const overrideRotation = isCone ? normalizeDeg(resolvedBearing + 180) : undefined;
+  // Temporarily expand token vision & light so fog explores across the sweep.
+  // Capture prevRotation BEFORE updating, and avoid rotating the ship on normal live-facing cones.
+  const prevRotation = Number(tokenDoc.rotation ?? 0);
+  const overrideRotation =
+    isCone && (hasExplicitBearing || facingOffset !== 0)
+      ? normalizeDeg(resolvedBearing + 180)
+      : undefined;
   const tempUpdate = buildShipTokenVisionUpdate(tokenDoc, ranges, {
     overrideRange: sweepRadius,
     overrideAngle: coneAngle,
@@ -901,7 +927,6 @@ export async function performSensorSweep({
   if (ACTIVE_SWEEP_TIMERS.has(timerKey)) {
     clearTimeout(ACTIVE_SWEEP_TIMERS.get(timerKey));
   }
-  const prevRotation = Number(tokenDoc.rotation ?? 0);
   const timer = setTimeout(async () => {
     ACTIVE_SWEEP_TIMERS.delete(timerKey);
     try {
@@ -911,7 +936,7 @@ export async function performSensorSweep({
       const freshRanges = computeEffectiveRanges(liveToken.actor ?? shipActor, liveScene);
       if (!freshRanges) return;
       const restore = buildShipTokenVisionUpdate(liveToken, freshRanges, {
-        ...(isCone ? { overrideRotation: prevRotation } : {})
+        ...(overrideRotation !== undefined ? { overrideRotation: prevRotation } : {})
       });
       if (restore) await liveToken.update(restore, { [MODULE_ID]: { sensorSync: true } });
     } catch (err) {
@@ -1034,8 +1059,6 @@ export async function openSensorConsole({ tokenDoc } = {}) {
     )
     .join("");
 
-  const defaultBearing = shipToken ? normalizeDeg(Number(shipToken.rotation ?? 0) + 180) : 0;
-
   const content = `
     <div style="display:flex;flex-direction:column;gap:8px;font-size:13px;">
       ${
@@ -1055,7 +1078,7 @@ export async function openSensorConsole({ tokenDoc } = {}) {
                  <button type="button" data-action="toggle-mode"><i class="fa-solid fa-volume-xmark"></i> ${ranges.mode === "silent" ? "Exit Silent Running" : "Silent Running"}</button>
                </div>`
             : `<label>Crew Operator (optional check): <select name="roller"><option value="">— Fog Ping Only (No Roll) —</option>${pcOptions}</select></label>
-               <label>Cone Bearing (0°=N, 90°=E, 180°=S, 270°=W): <input type="number" name="bearing" value="${Math.round(defaultBearing)}" min="0" max="359" style="width:80px;"/></label>
+               <div style="font-size:12px;opacity:0.85;"><em>60° Cone sweeps fire in the ship's current facing — rotate the ship token to aim.</em></div>
                <div style="display:flex;gap:6px;flex-wrap:wrap;">
                  <button type="button" data-action="omni"><i class="fa-solid fa-radar"></i> 360° Ping</button>
                  <button type="button" data-action="cone"><i class="fa-solid fa-triangle-exclamation"></i> 60° Cone</button>
@@ -1088,11 +1111,15 @@ export async function openSensorConsole({ tokenDoc } = {}) {
         const act = btn.dataset.action;
         if (act === "omni" || act === "cone") {
           try {
+            const liveScene = globalThis.canvas?.scene ?? scene;
+            const liveToken =
+              globalThis.canvas?.tokens?.controlled?.find((t) => isPlayerShipToken(t.document))?.document ??
+              (shipToken?.id ? liveScene.tokens?.get(shipToken.id) : null) ??
+              liveScene.tokens?.find((t) => isPlayerShipToken(t));
             await performSensorSweep({
-              sceneId: scene.id,
-              tokenId: shipToken?.id,
+              sceneId: liveScene.id,
+              tokenId: liveToken?.id,
               pattern: act,
-              coneBearing: Number(getVal("bearing") || defaultBearing),
               rollerActorId: getVal("roller") || undefined
             });
           } catch (err) {
@@ -1244,6 +1271,7 @@ export const sensorApi = {
   computeEffectiveRanges,
   buildShipTokenVisionUpdate,
   evaluateSweepTargets,
+  getTokenFacingBearing,
   shouldBlockSectorShipMovement,
   isPlayerShipActor,
   isPlayerShipToken,
