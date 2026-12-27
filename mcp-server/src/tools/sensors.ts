@@ -108,4 +108,27 @@ export function registerSensorTools(server: McpServer, bridge: FoundryBridge) {
     },
     async (params) => jsonResult(await bridge.request("sensors.tag_contact", params))
   );
+
+  server.tool(
+    "foundry_reset_space_fog",
+    "Reset explored Fog of War on one space scene or all detected space scenes (Sector LY, System AU, Orbit ft/mi). Leaves tactical 5 ft maps untouched.",
+    {
+      sceneId: z.string().optional().describe("Optional single space scene ID or name (set allSpaceScenes=false)"),
+      allSpaceScenes: z.boolean().optional().describe("Reset fog on every detected space scene (default true)"),
+      excludeNames: z.array(z.string()).optional().describe("Optional scene names to skip")
+    },
+    async (params) => jsonResult(await bridge.request("sensors.reset_fog", params))
+  );
+
+  server.tool(
+    "foundry_stagger_npc_ships",
+    "Stagger token rotation on non-player ship tokens across space scenes so they do not all face straight down, while keeping underlying token artwork nose-down.",
+    {
+      sceneId: z.string().optional().describe("Optional single space scene ID or name (set allSpaceScenes=false)"),
+      allSpaceScenes: z.boolean().optional().describe("Stagger NPC ships on all detected space scenes (default true)"),
+      onlyZeroRotation: z.boolean().optional().describe("Only rotate NPC ship tokens currently facing 0° (default false)"),
+      excludeNames: z.array(z.string()).optional().describe("Optional scene names to skip")
+    },
+    async (params) => jsonResult(await bridge.request("sensors.stagger_npc_ships", params))
+  );
 }

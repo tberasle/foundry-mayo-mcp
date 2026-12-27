@@ -7,14 +7,17 @@ import {
   _clearSweepTimersForTests,
   buildShipTokenVisionUpdate,
   computeEffectiveRanges,
+  computeStaggeredShipRotation,
   configureSpaceSceneVision,
   detectSpaceSceneScale,
   evaluateSweepTargets,
   getTokenFacingBearing,
   performSensorSweep,
+  resetSpaceFog,
   resolveShipSensorProfile,
   setStarmapUnlocked,
-  shouldBlockSectorShipMovement
+  shouldBlockSectorShipMovement,
+  staggerNpcShipRotations
 } from "../../foundry-module/scripts/sensor-engine.mjs";
 import { validateBlueprint, normalizeBlueprint } from "./factory/lib/schema.mjs";
 
@@ -511,4 +514,130 @@ test("8. getTokenFacingBearing & live-facing 60° cone sweeps follow ship rotati
   } finally {
     _clearSweepTimersForTests();
   }
+});
+
+test("9. resetSpaceFog, computeStaggeredShipRotation, staggerNpcShipRotations, and schema auto-stagger", async () => {
+  // 1. computeStaggeredShipRotation produces varied headings avoiding straight-down 350..10
+  const angles = Array.from({ length: 8 }, (_, i) => computeStaggeredShipRotation(i, `sceneA:ship${i}`));
+  assert.equal(new Set(angles).size >= 6, true, `Expected varied rotations, got ${JSON.stringify(angles)}`);
+  for (const a of angles) {
+    assert.ok(a > 10 && a < 350, `Expected non-south angle, got ${a}`);
+  }
+
+  // 2. resetSpaceFog resets all space scenes, calls canvas.fog.reset() on viewed scene, skips 5 ft tactical
+  const fogResets = [];
+  let canvasFogResetCalled = false;
+  const sector = {
+    id: "sec1",
+    name: "S-17 — Star Chart",
+    grid: { units: "LY", distance: 10 },
+    flags: {},
+    tokens: { contents: [] },
+    async update(patch) {
+      fogResets.push({ id: "sec1", patch });
+    }
+  };
+  const orbitUpdates = [];
+  const freelancer = { id: "pcShip", name: "Freelancer", type: "mage-hand-press-dark-matter.ship", hasPlayerOwner: true };
+  const npcShipA = { id: "npcA", name: "Corvette", type: "mage-hand-press-dark-matter.ship", hasPlayerOwner: false };
+  const npcShipB = { id: "npcB", name: "Barge", type: "vehicle", hasPlayerOwner: false };
+  const orbit = {
+    id: "orb1",
+    name: "Lakshay Prime — Orbit",
+    grid: { units: "ft", distance: 500 },
+    flags: {},
+    tokens: {
+      contents: [
+        { id: "t_pc", actorId: "pcShip", actor: freelancer, rotation: 0 },
+        { id: "t_npc1", actorId: "npcA", actor: npcShipA, rotation: 0 },
+        { id: "t_npc2", actorId: "npcB", actor: npcShipB, rotation: 90 }
+      ]
+    },
+    async update(patch) {
+      fogResets.push({ id: "orb1", patch });
+    },
+    async updateEmbeddedDocuments(type, docs) {
+      orbitUpdates.push({ type, docs });
+    }
+  };
+  const tactical = {
+    id: "tac1",
+    name: "Cantina",
+    grid: { units: "ft", distance: 5 },
+    flags: {},
+    tokens: { contents: [{ id: "t_guard", actorId: "npcA", actor: npcShipA, rotation: 0 }] },
+    async update(patch) {
+      fogResets.push({ id: "tac1", patch });
+    },
+    async updateEmbeddedDocuments(type, docs) {
+      orbitUpdates.push({ type, docs, tactical: true });
+    }
+  };
+
+  globalThis.foundry = { utils: { deepClone: (x) => structuredClone(x) } };
+  globalThis.canvas = { scene: orbit, fog: { async reset() { canvasFogResetCalled = true; } } };
+  globalThis.game = {
+    user: { isGM: true, id: "gm" },
+    users: { activeGM: { id: "gm" } },
+    actors: { get: (id) => ({ pcShip: freelancer, npcA: npcShipA, npcB: npcShipB })[id] ?? null },
+    scenes: { contents: [sector, orbit, tactical], get: (id) => ({ sec1: sector, orb1: orbit, tac1: tactical })[id] ?? null },
+    settings: { get: (_m, k) => (k === "enableSessionLogging" ? false : "") }
+  };
+
+  const resetRes = await resetSpaceFog({ allSpaceScenes: true });
+  assert.equal(resetRes.count, 2);
+  assert.deepEqual(fogResets.map((r) => r.id).sort(), ["orb1", "sec1"]);
+  assert.ok(typeof fogResets[0].patch["fog.reset"] === "number");
+  assert.equal(canvasFogResetCalled, true);
+
+  // 3. staggerNpcShipRotations rotates only NPC ships on space scenes, respects onlyZeroRotation
+  const stagOnlyZero = await staggerNpcShipRotations({ allSpaceScenes: true, onlyZeroRotation: true });
+  assert.equal(stagOnlyZero.scenesUpdated, 1);
+  assert.equal(stagOnlyZero.tokensUpdated, 1);
+  assert.equal(orbitUpdates[0].docs[0]._id, "t_npc1");
+  assert.ok(orbitUpdates[0].docs[0].rotation > 10 && orbitUpdates[0].docs[0].rotation < 350);
+
+  orbitUpdates.length = 0;
+  const stagAll = await staggerNpcShipRotations({ allSpaceScenes: true, onlyZeroRotation: false });
+  assert.equal(stagAll.tokensUpdated, 2);
+  assert.deepEqual(orbitUpdates[0].docs.map((d) => d._id), ["t_npc1", "t_npc2"]);
+
+  // 4. schema.mjs auto-staggers omitted rotation on SPACE-* tokens, preserves explicit, skips tactical
+  const norm = normalizeBlueprint(
+    {
+      schemaVersion: 1,
+      kind: "star-system",
+      name: "Stagger Check",
+      slug: "stagger-check",
+      plotSpine: { summary: "Verify auto rotation stagger." },
+      scenes: [
+        {
+          key: "sys",
+          name: "Test — System",
+          role: "system",
+          tier: "SPACE-SYSTEM",
+          localMapPath: "sys.png",
+          standalone: true,
+          tokens: [
+            { actorKey: "a", name: "Patrol 1", x: 0.3, y: 0.3 },
+            { actorKey: "b", name: "Patrol 2", x: 0.7, y: 0.7, rotation: 215 }
+          ]
+        },
+        {
+          key: "room",
+          name: "Interior Room",
+          role: "interior",
+          tier: "S",
+          localMapPath: "room.png",
+          standalone: true,
+          tokens: [{ actorKey: "g", name: "Guard", x: 0.5, y: 0.5 }]
+        }
+      ]
+    },
+    { skipFiles: true }
+  );
+  assert.ok(typeof norm.scenes[0].tokens[0].rotation === "number");
+  assert.ok(norm.scenes[0].tokens[0].rotation > 10 && norm.scenes[0].tokens[0].rotation < 350);
+  assert.equal(norm.scenes[0].tokens[1].rotation, 215);
+  assert.equal(norm.scenes[1].tokens[0].rotation, undefined);
 });

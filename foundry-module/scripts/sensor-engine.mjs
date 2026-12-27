@@ -59,6 +59,25 @@ export function getTokenFacingBearing(tokenDoc, actor = tokenDoc?.actor) {
   return normalizeDeg(Number(tokenDoc?.rotation ?? 0) + 180 + facingOffset);
 }
 
+/**
+ * Deterministic golden-angle rotation stagger (rounded to 5°, avoiding straight-down 350°..10°)
+ * so NPC ship tokens don't all point South while keeping their underlying token art nose-down.
+ */
+export function computeStaggeredShipRotation(index = 0, seed = "") {
+  let hash = 0;
+  const s = String(seed ?? "");
+  for (let i = 0; i < s.length; i++) {
+    hash = (hash * 31 + s.charCodeAt(i)) >>> 0;
+  }
+  const raw = (hash % 360) + Number(index) * 137.508;
+  let deg = Math.round(raw / 5) * 5;
+  deg = normalizeDeg(deg);
+  if (deg >= 350 || deg <= 10) {
+    deg = normalizeDeg(deg + 35);
+  }
+  return deg;
+}
+
 function compassLabel(bearingDeg) {
   const idx = Math.round(normalizeDeg(bearingDeg) / 45) % 8;
   return COMPASS_LABELS[idx];
@@ -730,6 +749,98 @@ export async function enableSpaceVisionForAllSpaceScenes({ excludeNames = [], sy
   return results;
 }
 
+function resolveTargetSpaceScenes({ sceneId, allSpaceScenes = true, excludeNames = [] } = {}) {
+  const excludes = new Set((excludeNames ?? []).map((n) => String(n).toLowerCase()));
+  if (sceneId && !allSpaceScenes) {
+    const scene = game?.scenes?.get(sceneId) ?? (globalThis.canvas?.scene?.id === sceneId ? globalThis.canvas.scene : null);
+    if (!scene) throw new Error(`Scene not found: "${sceneId}"`);
+    const scale = detectSpaceSceneScale(scene);
+    return scale ? [{ scene, scale }] : [];
+  }
+  const out = [];
+  for (const scene of game?.scenes?.contents ?? []) {
+    if (excludes.has(scene.name.toLowerCase())) continue;
+    const scale = detectSpaceSceneScale(scene);
+    if (!scale) continue;
+    out.push({ scene, scale });
+  }
+  return out;
+}
+
+export async function resetSpaceFog({ sceneId, allSpaceScenes = true, excludeNames = [] } = {}) {
+  const targets = resolveTargetSpaceScenes({ sceneId, allSpaceScenes, excludeNames });
+  const resetTs = Date.now();
+  const scenes = [];
+  for (const { scene, scale } of targets) {
+    await scene.update({ "fog.reset": resetTs });
+    if (globalThis.canvas?.scene?.id === scene.id) {
+      await globalThis.canvas?.fog?.reset?.();
+    }
+    scenes.push({ id: scene.id, name: scene.name, scale });
+  }
+  recordSessionEvent("sensors.reset_fog", {
+    count: scenes.length,
+    scenes: scenes.map((s) => s.id),
+    summary: `Reset space fog of war on ${scenes.length} scene(s)`
+  });
+  return { count: scenes.length, scenes };
+}
+
+function isNpcShipToken(tokenDoc) {
+  if (!tokenDoc) return false;
+  if (isPlayerShipToken(tokenDoc)) return false;
+  const actor = tokenDoc.actor ?? (typeof game !== "undefined" ? game.actors?.get(tokenDoc.actorId) : null);
+  const type = actor?.type ?? tokenDoc.actorType ?? "";
+  if (type === "mage-hand-press-dark-matter.ship" || type === "vehicle") return true;
+  if (!actor && tokenDoc.flags?.[MODULE_ID]?.isShip === true) return true;
+  return false;
+}
+
+export async function staggerNpcShipRotations({
+  sceneId,
+  allSpaceScenes = true,
+  onlyZeroRotation = false,
+  excludeNames = []
+} = {}) {
+  const targets = resolveTargetSpaceScenes({ sceneId, allSpaceScenes, excludeNames });
+  let scenesUpdated = 0;
+  let tokensUpdated = 0;
+  const details = [];
+
+  for (const { scene } of targets) {
+    const tokens = scene.tokens?.contents ?? Array.from(scene.tokens ?? []);
+    const npcShips = tokens.filter((t) => isNpcShipToken(t));
+    const updates = [];
+
+    for (let i = 0; i < npcShips.length; i++) {
+      const tok = npcShips[i];
+      if (onlyZeroRotation && normalizeDeg(tok.rotation ?? 0) !== 0) continue;
+      const rotation = computeStaggeredShipRotation(i, `${scene.id}:${tok.id}`);
+      updates.push({ _id: tok.id, rotation });
+    }
+
+    if (updates.length > 0) {
+      if (typeof scene.updateEmbeddedDocuments === "function") {
+        await scene.updateEmbeddedDocuments("Token", updates);
+      } else {
+        for (const u of updates) {
+          const tok = scene.tokens?.get?.(u._id) ?? npcShips.find((t) => t.id === u._id);
+          await tok?.update?.({ rotation: u.rotation });
+        }
+      }
+      scenesUpdated += 1;
+      tokensUpdated += updates.length;
+      details.push({
+        sceneId: scene.id,
+        sceneName: scene.name,
+        updated: updates.map((u) => ({ tokenId: u._id, rotation: u.rotation }))
+      });
+    }
+  }
+
+  return { scenesUpdated, tokensUpdated, details };
+}
+
 export function playSensorPulseVfx({
   sceneId,
   x,
@@ -1095,6 +1206,9 @@ export async function openSensorConsole({ tokenDoc } = {}) {
                ${isSector ? `<button type="button" data-action="toggle-gm-move">GM-Only Sector Movement: ${gmOnlySectorMove ? "ON" : "OFF"}</button>` : ""}
                <button type="button" data-action="enable-scene">Enable Vision (This Scene)</button>
                <button type="button" data-action="enable-all">Enable Vision (All Space Scenes)</button>
+               <button type="button" data-action="reset-fog-scene">Reset Fog (This Scene)</button>
+               <button type="button" data-action="reset-fog-all">Reset Fog (All Space)</button>
+               <button type="button" data-action="stagger-npc-ships">Stagger NPC Ship Rotations</button>
                <button type="button" data-action="tag-stealth">Tag Selected as Stealth</button>
              </div>
              ${shipActor ? `<div style="display:flex;gap:6px;align-items:center;"><label>Sensor Tier: <select name="tier">${tierOptions}</select></label><button type="button" data-action="save-tier">Apply</button></div>` : ""}`
@@ -1149,6 +1263,15 @@ export async function openSensorConsole({ tokenDoc } = {}) {
         } else if (act === "enable-all") {
           const res = await enableSpaceVisionForAllSpaceScenes();
           ui?.notifications?.info(`Space vision enabled on ${res.length} space scenes.`);
+        } else if (act === "reset-fog-scene") {
+          const res = await resetSpaceFog({ sceneId: scene.id, allSpaceScenes: false });
+          ui?.notifications?.info(`Reset fog of war on ${res.count} space scene.`);
+        } else if (act === "reset-fog-all") {
+          const res = await resetSpaceFog({ allSpaceScenes: true });
+          ui?.notifications?.info(`Reset fog of war on ${res.count} space scene(s).`);
+        } else if (act === "stagger-npc-ships") {
+          const res = await staggerNpcShipRotations({ allSpaceScenes: true });
+          ui?.notifications?.info(`Staggered rotation on ${res.tokensUpdated} NPC ship(s) across ${res.scenesUpdated} space scene(s).`);
         } else if (act === "save-tier" && shipActor) {
           const tier = getVal("tier");
           await shipActor.update({ [`flags.${MODULE_ID}.sensors.tier`]: tier });
@@ -1272,6 +1395,7 @@ export const sensorApi = {
   buildShipTokenVisionUpdate,
   evaluateSweepTargets,
   getTokenFacingBearing,
+  computeStaggeredShipRotation,
   shouldBlockSectorShipMovement,
   isPlayerShipActor,
   isPlayerShipToken,
@@ -1282,6 +1406,8 @@ export const sensorApi = {
   setShipSensorMode,
   tagStealthContact,
   enableSpaceVisionForAllSpaceScenes,
+  resetSpaceFog,
+  staggerNpcShipRotations,
   playSensorPulseVfx,
   performSensorSweep,
   openSensorConsole,

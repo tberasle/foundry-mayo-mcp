@@ -281,6 +281,24 @@ function round3(n) {
   return Math.round(n * 1000) / 1000;
 }
 
+/**
+ * Deterministic golden-angle rotation stagger (rounded to 5°, avoiding straight-down 350°..10°)
+ * so NPC ship tokens don't all point South while keeping their underlying token art nose-down.
+ */
+export function computeStaggeredShipRotation(index = 0, seed = "") {
+  let hash = 0;
+  const s = String(seed ?? "");
+  for (let i = 0; i < s.length; i++) {
+    hash = (hash * 31 + s.charCodeAt(i)) >>> 0;
+  }
+  const raw = (hash % 360) + Number(index) * 137.508;
+  let deg = ((Math.round(raw / 5) * 5) % 360 + 360) % 360;
+  if (deg >= 350 || deg <= 10) {
+    deg = (deg + 35) % 360;
+  }
+  return deg;
+}
+
 function clampNorm(n, min = 0.02, max = 0.98) {
   return Math.max(min, Math.min(max, n));
 }
@@ -1201,7 +1219,16 @@ export function normalizeBlueprint(rawSpec, options = {}) {
       polylines,
       walls: Array.isArray(s.walls) ? s.walls : [],
       lights,
-      tokens: Array.isArray(s.tokens) ? s.tokens : [],
+      tokens: Array.isArray(s.tokens)
+        ? s.tokens.map((t, tokIdx) => {
+            if (!isSpaceRole || !t || typeof t !== "object") return t;
+            if (isFiniteNum(t.rotation)) return t;
+            return {
+              ...t,
+              rotation: computeStaggeredShipRotation(tokIdx, `${s.key || s.name}:${t.name || t.actorKey || tokIdx}`)
+            };
+          })
+        : [],
       notes: Array.isArray(s.notes) ? s.notes : [],
       sounds,
       ...(s.spaceVision && typeof s.spaceVision === "object" ? { spaceVision: { ...s.spaceVision } } : {}),

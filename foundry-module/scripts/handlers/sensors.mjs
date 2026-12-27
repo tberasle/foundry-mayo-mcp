@@ -146,6 +146,14 @@ export const sensorHandlers = {
     return await sensorApi.performSensorSweep(params);
   },
 
+  "sensors.reset_fog": async (params = {}) => {
+    return await sensorApi.resetSpaceFog(params);
+  },
+
+  "sensors.stagger_npc_ships": async (params = {}) => {
+    return await sensorApi.staggerNpcShipRotations(params);
+  },
+
   "sensors.status": async ({ actorId, sceneId } = {}) => {
     const actor = actorId ? resolveActorByIdOrName(actorId) : null;
     const scene = sceneId ? resolveScene(sceneId) : (globalThis.canvas?.scene ?? game.scenes.active ?? null);
