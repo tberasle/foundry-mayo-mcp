@@ -9,8 +9,10 @@ import {
   configureSpaceSceneVision,
   detectSpaceSceneScale,
   evaluateSweepTargets,
+  performSensorSweep,
   resolveShipSensorProfile,
-  setStarmapUnlocked
+  setStarmapUnlocked,
+  shouldBlockSectorShipMovement
 } from "../../foundry-module/scripts/sensor-engine.mjs";
 import { validateBlueprint, normalizeBlueprint } from "./factory/lib/schema.mjs";
 
@@ -325,5 +327,99 @@ test("6. schema.mjs passes globalLight:false with 0 lights on SPACE-* scenes, st
   assert.equal(
     tacticalVal.errors.some((e) => e.includes("zero-dark-pocket")),
     true
+  );
+});
+
+test("7. Sector charts disable active sweeps (sweepsEnabled: false & performSensorSweep rejects) and block non-GM movement", async () => {
+  const freelancer = {
+    id: "ship1",
+    name: "Freelancer",
+    type: "mage-hand-press-dark-matter.ship",
+    hasPlayerOwner: true,
+    items: [],
+    flags: {}
+  };
+  const sectorScene = { id: "sec1", name: "S-17 - Lakshay Sector — Star Chart", grid: { units: "LY", distance: 10, size: 100 }, flags: {} };
+  const systemScene = { id: "sys1", name: "Lakshay — System", grid: { units: "AU", distance: 1, size: 100 }, flags: {} };
+  const orbitScene = { id: "orb1", name: "Lakshay Prime — Orbit", grid: { units: "ft", distance: 500, size: 100 }, flags: {} };
+
+  assert.equal(computeEffectiveRanges(freelancer, sectorScene).sweepsEnabled, false);
+  assert.equal(computeEffectiveRanges(freelancer, systemScene).sweepsEnabled, true);
+  assert.equal(computeEffectiveRanges(freelancer, orbitScene).sweepsEnabled, true);
+
+  let tokenUpdated = false;
+  let socketEmitted = false;
+  const mockShipToken = {
+    id: "tok1",
+    name: "Freelancer",
+    actorId: "ship1",
+    actor: freelancer,
+    x: 100,
+    y: 100,
+    width: 1,
+    height: 1,
+    rotation: 0,
+    async update() {
+      tokenUpdated = true;
+    }
+  };
+  const mockSector = {
+    ...sectorScene,
+    tokens: {
+      get: (id) => (id === "tok1" ? mockShipToken : null),
+      find: (fn) => (fn(mockShipToken) ? mockShipToken : null),
+      contents: [mockShipToken]
+    }
+  };
+  globalThis.game = {
+    version: "14.371",
+    user: { isGM: true, id: "gm" },
+    users: { activeGM: { id: "gm" } },
+    actors: { get: (id) => (id === "ship1" ? freelancer : null) },
+    scenes: { get: (id) => (id === "sec1" ? mockSector : null), active: mockSector },
+    settings: { get: () => true },
+    socket: {
+      emit: () => {
+        socketEmitted = true;
+      }
+    }
+  };
+  globalThis.ui = { notifications: { info: () => {}, warn: () => {} } };
+
+  await assert.rejects(
+    () => performSensorSweep({ sceneId: "sec1", tokenId: "tok1", pattern: "omni" }),
+    /disabled on Sector Star Charts/i
+  );
+  assert.equal(tokenUpdated, false);
+  assert.equal(socketEmitted, false);
+
+  // shouldBlockSectorShipMovement checks
+  assert.equal(
+    shouldBlockSectorShipMovement({ isGM: false, settingEnabled: true, scene: sectorScene, tokenDoc: mockShipToken, changes: { x: 200 } }),
+    true
+  );
+  assert.equal(
+    shouldBlockSectorShipMovement({ isGM: false, settingEnabled: true, scene: sectorScene, tokenDoc: mockShipToken, changes: { y: 200 } }),
+    true
+  );
+  assert.equal(
+    shouldBlockSectorShipMovement({ isGM: true, settingEnabled: true, scene: sectorScene, tokenDoc: mockShipToken, changes: { x: 200 } }),
+    false
+  );
+  assert.equal(
+    shouldBlockSectorShipMovement({ isGM: false, settingEnabled: true, scene: systemScene, tokenDoc: mockShipToken, changes: { x: 200 } }),
+    false
+  );
+  assert.equal(
+    shouldBlockSectorShipMovement({ isGM: false, settingEnabled: true, scene: orbitScene, tokenDoc: mockShipToken, changes: { x: 200 } }),
+    false
+  );
+  assert.equal(
+    shouldBlockSectorShipMovement({ isGM: false, settingEnabled: true, scene: sectorScene, tokenDoc: mockShipToken, changes: { rotation: 90 } }),
+    false
+  );
+  assert.equal(
+    shouldBlockSectorShipMovement({ isGM: false, settingEnabled: false, scene: sectorScene, tokenDoc: mockShipToken, changes: { x: 200 } }),
+    false
   );
 });

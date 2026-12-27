@@ -26,7 +26,9 @@
       "EnableShipSensorsName": "Enable Dynamic Ship Sensors",
       "EnableShipSensorsHint": "Automatically scale player ship sight, invisible illumination, and detection mode ranges for Sector (LY), System (AU), and Orbit (ft/mi) space scenes.",
       "AutoRevealTaggedContactsName": "Auto-Reveal Tagged Stealth Contacts",
-      "AutoRevealTaggedContactsHint": "Automatically unhide tokens explicitly flagged as stealth hazards/contacts when beaten by an Active Sensor Sweep or approached closely. Untagged GM-hidden tokens are never revealed."
+      "AutoRevealTaggedContactsHint": "Automatically unhide tokens explicitly flagged as stealth hazards/contacts when beaten by an Active Sensor Sweep or approached closely. Untagged GM-hidden tokens are never revealed.",
+      "GmOnlySectorMovementName": "GM-Only Ship Movement on Sector Maps",
+      "GmOnlySectorMovementHint": "Prevent players from moving player ship tokens on Sector Star Chart (LY) scenes so the GM controls interstellar travel while players still share ship vision."
     }
   }
 }

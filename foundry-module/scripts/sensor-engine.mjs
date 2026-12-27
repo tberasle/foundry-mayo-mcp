@@ -4,6 +4,7 @@ import { recordSessionEvent } from "./session-logger.mjs";
 const SOCKET_CHANNEL = `module.${MODULE_ID}`;
 const SWEEP_RESTORE_MS = 3500;
 const ACTIVE_SWEEP_TIMERS = new Map();
+let lastSectorMoveToastAt = 0;
 
 export const SENSOR_TIER_PRESETS = Object.freeze({
   basic: Object.freeze({ multiplier: 0.75, scanBonus: 0, label: "Basic" }),
@@ -248,8 +249,21 @@ export function computeEffectiveRanges(actor, scene) {
     status: profile.status,
     tier: profile.tier,
     scanBonus: profile.scanBonus,
-    interference
+    interference,
+    sweepsEnabled: scale !== "sector"
   };
+}
+
+/**
+ * Pure check for whether a token move update should be blocked on a Sector Star Chart.
+ */
+export function shouldBlockSectorShipMovement({ isGM, settingEnabled, scene, tokenDoc, changes } = {}) {
+  if (isGM) return false;
+  if (!settingEnabled) return false;
+  if (!scene || !tokenDoc || !changes) return false;
+  if (changes.x === undefined && changes.y === undefined) return false;
+  if (detectSpaceSceneScale(scene) !== "sector") return false;
+  return isPlayerShipToken(tokenDoc);
 }
 
 /**
@@ -810,6 +824,10 @@ export async function performSensorSweep({
   const shipActor = tokenDoc.actor ?? game?.actors?.get(tokenDoc.actorId);
   const ranges = computeEffectiveRanges(shipActor, scene);
   if (!ranges) throw new Error(`"${scene.name}" is not a space scene.`);
+  if (ranges.scale === "sector") {
+    ui?.notifications?.info("Active sensor sweeps are disabled on Sector Star Charts.");
+    throw new Error("Active sensor sweeps are disabled on Sector Star Charts (available on System and Orbit maps only).");
+  }
 
   if (!canExecuteGM()) {
     const activeGM = game?.users?.activeGM;
@@ -1001,6 +1019,7 @@ export async function openSensorConsole({ tokenDoc } = {}) {
   const ranges = shipActor && scale ? computeEffectiveRanges(shipActor, scene) : null;
   const isSector = scale === "sector";
   const starmapUnlocked = Boolean(scene.flags?.[MODULE_ID]?.spaceVision?.starmapUnlocked);
+  const gmOnlySectorMove = Boolean(getSetting("gmOnlySectorMovement", true));
   const isGM = Boolean(game?.user?.isGM);
 
   const pcOptions = (game?.actors?.contents ?? [])
@@ -1021,19 +1040,27 @@ export async function openSensorConsole({ tokenDoc } = {}) {
     <div style="display:flex;flex-direction:column;gap:8px;font-size:13px;">
       ${
         ranges
-          ? `<div><strong>Ship:</strong> ${shipActor?.name ?? "Unknown"} · <strong>Status:</strong> ${ranges.status.toUpperCase()} · <strong>Mode:</strong> ${ranges.mode.toUpperCase()}<br/>
-             <strong>Scale:</strong> ${ranges.scale.toUpperCase()} (${ranges.units}) · <strong>Passive:</strong> ${ranges.passiveRange} · <strong>Contacts:</strong> ${ranges.contactRange} · <strong>Ping:</strong> ${ranges.activeRange} · <strong>Cone:</strong> ${ranges.coneRange}</div>`
+          ? isSector
+            ? `<div><strong>Ship:</strong> ${shipActor?.name ?? "Unknown"} · <strong>Status:</strong> ${ranges.status.toUpperCase()} · <strong>Mode:</strong> ${ranges.mode.toUpperCase()}<br/>
+               <strong>Scale:</strong> ${ranges.scale.toUpperCase()} (${ranges.units}) · <strong>Passive:</strong> ${ranges.passiveRange} · <strong>Contacts:</strong> ${ranges.contactRange}</div>
+               <div style="font-size:12px;opacity:0.85;"><em>Active sensor sweeps are only available on System &amp; Orbit maps.</em></div>`
+            : `<div><strong>Ship:</strong> ${shipActor?.name ?? "Unknown"} · <strong>Status:</strong> ${ranges.status.toUpperCase()} · <strong>Mode:</strong> ${ranges.mode.toUpperCase()}<br/>
+               <strong>Scale:</strong> ${ranges.scale.toUpperCase()} (${ranges.units}) · <strong>Passive:</strong> ${ranges.passiveRange} · <strong>Contacts:</strong> ${ranges.contactRange} · <strong>Ping:</strong> ${ranges.activeRange} · <strong>Cone:</strong> ${ranges.coneRange}</div>`
           : `<div style="color:#fbbf24;">${scale ? "No player ship token found on this scene." : `"${scene.name}" is not detected as a space scene.`}</div>`
       }
       ${
         ranges
-          ? `<label>Crew Operator (optional check): <select name="roller"><option value="">— Fog Ping Only (No Roll) —</option>${pcOptions}</select></label>
-             <label>Cone Bearing (0°=N, 90°=E, 180°=S, 270°=W): <input type="number" name="bearing" value="${Math.round(defaultBearing)}" min="0" max="359" style="width:80px;"/></label>
-             <div style="display:flex;gap:6px;flex-wrap:wrap;">
-               <button type="button" data-action="omni"><i class="fa-solid fa-radar"></i> 360° Ping</button>
-               <button type="button" data-action="cone"><i class="fa-solid fa-triangle-exclamation"></i> 60° Cone</button>
-               <button type="button" data-action="toggle-mode"><i class="fa-solid fa-volume-xmark"></i> ${ranges.mode === "silent" ? "Exit Silent Running" : "Silent Running"}</button>
-             </div>`
+          ? isSector
+            ? `<div style="display:flex;gap:6px;flex-wrap:wrap;">
+                 <button type="button" data-action="toggle-mode"><i class="fa-solid fa-volume-xmark"></i> ${ranges.mode === "silent" ? "Exit Silent Running" : "Silent Running"}</button>
+               </div>`
+            : `<label>Crew Operator (optional check): <select name="roller"><option value="">— Fog Ping Only (No Roll) —</option>${pcOptions}</select></label>
+               <label>Cone Bearing (0°=N, 90°=E, 180°=S, 270°=W): <input type="number" name="bearing" value="${Math.round(defaultBearing)}" min="0" max="359" style="width:80px;"/></label>
+               <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                 <button type="button" data-action="omni"><i class="fa-solid fa-radar"></i> 360° Ping</button>
+                 <button type="button" data-action="cone"><i class="fa-solid fa-triangle-exclamation"></i> 60° Cone</button>
+                 <button type="button" data-action="toggle-mode"><i class="fa-solid fa-volume-xmark"></i> ${ranges.mode === "silent" ? "Exit Silent Running" : "Silent Running"}</button>
+               </div>`
           : ""
       }
       ${
@@ -1042,6 +1069,7 @@ export async function openSensorConsole({ tokenDoc } = {}) {
              <div style="font-size:12px;opacity:0.9;"><strong>GM Controls</strong></div>
              <div style="display:flex;gap:6px;flex-wrap:wrap;">
                ${isSector ? `<button type="button" data-action="toggle-starmap">${starmapUnlocked ? "Re-Fog Starmap" : "Unlock Public Starmap"}</button>` : ""}
+               ${isSector ? `<button type="button" data-action="toggle-gm-move">GM-Only Sector Movement: ${gmOnlySectorMove ? "ON" : "OFF"}</button>` : ""}
                <button type="button" data-action="enable-scene">Enable Vision (This Scene)</button>
                <button type="button" data-action="enable-all">Enable Vision (All Space Scenes)</button>
                <button type="button" data-action="tag-stealth">Tag Selected as Stealth</button>
@@ -1059,13 +1087,22 @@ export async function openSensorConsole({ tokenDoc } = {}) {
       btn.addEventListener("click", async () => {
         const act = btn.dataset.action;
         if (act === "omni" || act === "cone") {
-          await performSensorSweep({
-            sceneId: scene.id,
-            tokenId: shipToken?.id,
-            pattern: act,
-            coneBearing: Number(getVal("bearing") || defaultBearing),
-            rollerActorId: getVal("roller") || undefined
-          });
+          try {
+            await performSensorSweep({
+              sceneId: scene.id,
+              tokenId: shipToken?.id,
+              pattern: act,
+              coneBearing: Number(getVal("bearing") || defaultBearing),
+              rollerActorId: getVal("roller") || undefined
+            });
+          } catch (err) {
+            ui?.notifications?.warn(err?.message ?? String(err));
+          }
+        } else if (act === "toggle-gm-move") {
+          const next = !Boolean(getSetting("gmOnlySectorMovement", true));
+          await game.settings.set(MODULE_ID, "gmOnlySectorMovement", next);
+          btn.textContent = `GM-Only Sector Movement: ${next ? "ON" : "OFF"}`;
+          ui?.notifications?.info(`GM-only ship movement on Sector maps: ${next ? "ON" : "OFF"}.`);
         } else if (act === "toggle-mode" && shipActor) {
           const nextMode = ranges?.mode === "silent" ? "passive" : "silent";
           if (canExecuteGM()) {
@@ -1207,6 +1244,7 @@ export const sensorApi = {
   computeEffectiveRanges,
   buildShipTokenVisionUpdate,
   evaluateSweepTargets,
+  shouldBlockSectorShipMovement,
   isPlayerShipActor,
   isPlayerShipToken,
   syncShipTokenSensors,
@@ -1232,6 +1270,14 @@ export const sensorApi = {
     game.settings.register(MODULE_ID, "autoRevealTaggedContacts", {
       name: "FOUNDRY_MAYO_MCP.Settings.AutoRevealTaggedContactsName",
       hint: "FOUNDRY_MAYO_MCP.Settings.AutoRevealTaggedContactsHint",
+      scope: "world",
+      config: true,
+      type: Boolean,
+      default: true
+    });
+    game.settings.register(MODULE_ID, "gmOnlySectorMovement", {
+      name: "FOUNDRY_MAYO_MCP.Settings.GmOnlySectorMovementName",
+      hint: "FOUNDRY_MAYO_MCP.Settings.GmOnlySectorMovementHint",
       scope: "world",
       config: true,
       type: Boolean,
@@ -1268,6 +1314,25 @@ export const sensorApi = {
       const scene = tokenDoc?.parent;
       if (scene && detectSpaceSceneScale(scene) && isPlayerShipToken(tokenDoc)) {
         syncShipTokenSensors(tokenDoc, scene).catch(() => {});
+      }
+    });
+
+    Hooks.on("preUpdateToken", (tokenDoc, changes, options) => {
+      if (options?.[MODULE_ID]?.sensorSync) return;
+      const blocked = shouldBlockSectorShipMovement({
+        isGM: Boolean(game?.user?.isGM),
+        settingEnabled: Boolean(getSetting("gmOnlySectorMovement", true)),
+        scene: tokenDoc?.parent,
+        tokenDoc,
+        changes
+      });
+      if (blocked) {
+        const now = Date.now();
+        if (now - lastSectorMoveToastAt >= 2000) {
+          lastSectorMoveToastAt = now;
+          ui?.notifications?.info("Only the GM can move the ship on Sector Star Charts.");
+        }
+        return false;
       }
     });
 
@@ -1308,7 +1373,9 @@ export const sensorApi = {
     Hooks.on("renderTokenHUD", (hud, html) => {
       const tokenDoc = hud?.object?.document;
       const scene = tokenDoc?.parent;
-      if (!tokenDoc || !scene || !detectSpaceSceneScale(scene) || !isPlayerShipToken(tokenDoc)) return;
+      const scale = detectSpaceSceneScale(scene);
+      if (!tokenDoc || !scene || !scale || !isPlayerShipToken(tokenDoc)) return;
+      if (scale === "sector" && !game?.user?.isGM) return;
       const root = html instanceof HTMLElement ? html : html?.[0];
       if (!root) return;
       const col = root.querySelector(".col.right") ?? root.querySelector(".right");
