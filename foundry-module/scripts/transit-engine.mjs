@@ -1,5 +1,6 @@
 import { getFolderPath, MODULE_ID } from "./utils.mjs";
 import { recordSessionEvent } from "./session-logger.mjs";
+import { sensorApi } from "./sensor-engine.mjs";
 
 const SOCKET_CHANNEL = `module.${MODULE_ID}`;
 const IN_FLIGHT_ARRIVAL_SCENES = new Map();
@@ -222,6 +223,7 @@ async function ensurePartyShipTokenOnScene(targetScene, { x, y, width, height } 
       { x: topLeftX, y: topLeftY, width: tokW, height: tokH, hidden: false, ...levelFields },
       { animate: false, teleport: true }
     );
+    await sensorApi.syncShipTokenSensors(existing, targetScene);
     return existing;
   }
 
@@ -236,6 +238,7 @@ async function ensurePartyShipTokenOnScene(targetScene, { x, y, width, height } 
     ...levelFields
   });
   const [created] = await targetScene.createEmbeddedDocuments("Token", [proto.toObject()]);
+  await sensorApi.syncShipTokenSensors(created, targetScene);
   return created;
 }
 

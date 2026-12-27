@@ -22,7 +22,11 @@
       "SessionLogEnabledName": "Enable Session Activity Logging",
       "SessionLogEnabledHint": "Passively record scene activations, ship/crew teleports, combats, PC inventory/currency changes, and RollTable draws for post-session planning.",
       "SessionLogMaxName": "Session Log Max Entries",
-      "SessionLogMaxHint": "Rolling buffer capacity inside Foundry world settings (default: 2000 events, ~15-30 sessions). Archive older logs locally with /post-session for unlimited history."
+      "SessionLogMaxHint": "Rolling buffer capacity inside Foundry world settings (default: 2000 events, ~15-30 sessions). Archive older logs locally with /post-session for unlimited history.",
+      "EnableShipSensorsName": "Enable Dynamic Ship Sensors",
+      "EnableShipSensorsHint": "Automatically scale player ship sight, invisible illumination, and detection mode ranges for Sector (LY), System (AU), and Orbit (ft/mi) space scenes.",
+      "AutoRevealTaggedContactsName": "Auto-Reveal Tagged Stealth Contacts",
+      "AutoRevealTaggedContactsHint": "Automatically unhide tokens explicitly flagged as stealth hazards/contacts when beaten by an Active Sensor Sweep or approached closely. Untagged GM-hidden tokens are never revealed."
     }
   }
 }

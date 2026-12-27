@@ -6,6 +6,7 @@ import {
   resolvePartyShipActor,
   resolvePartyShipTemplateScene
 } from "../transit-engine.mjs";
+import { sensorApi } from "../sensor-engine.mjs";
 
 function hasSchemaField(docClass, fieldName) {
   return Boolean(docClass?.schema?.fields && fieldName in docClass.schema.fields);
@@ -509,11 +510,18 @@ export const levelHandlers = {
       }
     }
 
-    // Enable tokenVision on Space scene only if needed for Ship Deck walls; ensure Space level stays globally lit!
+    // Enable tokenVision on Space scene for Ship Deck walls; preserve Space ship-sensor fog when enabled!
+    const usesSpaceVision =
+      Boolean(targetScene.flags?.[MODULE_ID]?.spaceVision?.enabled) ||
+      sensorApi.detectSpaceSceneScale(targetScene) !== null;
     await targetScene.update({
       tokenVision: true,
-      "environment.globalLight.enabled": true,
-      "environment.globalLight.bright": true
+      ...(usesSpaceVision
+        ? {}
+        : {
+            "environment.globalLight.enabled": true,
+            "environment.globalLight.bright": true
+          })
     });
 
     return {

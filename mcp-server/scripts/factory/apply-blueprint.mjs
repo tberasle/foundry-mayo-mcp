@@ -858,6 +858,34 @@ export async function compileBlueprint(rawSpec, client, opts = {}) {
         const uploaded = getUploaded(s.localMapPath, s.uploadDir);
         const existingScene = sync ? findExistingScene(existingManifest, spec, s) : null;
 
+        const isSpaceRole = ["system", "orbit", "sector-chart"].includes(s.role);
+        const spaceScale = s.role === "sector-chart" ? "sector" : s.role === "system" ? "system" : "orbit";
+        const spaceVisionConfig = isSpaceRole
+          ? {
+              enabled: s.spaceVision?.enabled !== false,
+              scale: s.spaceVision?.scale ?? spaceScale,
+              interference: s.spaceVision?.interference ?? 1,
+              starmapUnlocked: s.spaceVision?.starmapUnlocked ?? false,
+              starmapOverlaySrc:
+                s.role === "sector-chart"
+                  ? (s.spaceVision?.starmapOverlaySrc ?? uploaded?.path ?? null)
+                  : (s.spaceVision?.starmapOverlaySrc ?? null)
+            }
+          : null;
+        const sectorFogOpts =
+          s.role === "sector-chart" && spaceVisionConfig?.enabled
+            ? {
+                fogOverlay: spaceVisionConfig.starmapUnlocked ? spaceVisionConfig.starmapOverlaySrc : null,
+                fogUnexploredColor: spaceVisionConfig.starmapUnlocked ? "#c8dff2" : "#050811",
+                fogExploredColor: spaceVisionConfig.starmapUnlocked ? "#e2effa" : "#a8c2dc"
+              }
+            : isSpaceRole && spaceVisionConfig?.enabled
+              ? {
+                  fogUnexploredColor: "#050811",
+                  fogExploredColor: "#a8c2dc"
+                }
+              : {};
+
         if (existingScene?.id) {
           const updates =
             s.mode === "import"
@@ -881,6 +909,8 @@ export async function compileBlueprint(rawSpec, client, opts = {}) {
                   ...(s.fogExploration !== undefined ? { fogExploration: s.fogExploration } : {}),
                   ...(s.darkness !== undefined ? { "environment.darknessLevel": s.darkness } : {}),
                   ...(s.globalLight !== undefined ? { "environment.globalLight.enabled": s.globalLight, "environment.globalLight.bright": s.globalLight } : {}),
+                  ...(spaceVisionConfig ? { spaceVision: spaceVisionConfig } : {}),
+                  ...sectorFogOpts,
                   weather: s.weather ?? "",
                   ...(s.updates ?? {})
                 };
@@ -962,6 +992,8 @@ export async function compileBlueprint(rawSpec, client, opts = {}) {
             navigation: Boolean(s.navigation),
             ...(s.tokenVision !== undefined ? { tokenVision: s.tokenVision } : {}),
             ...(s.fogExploration !== undefined ? { fogExploration: s.fogExploration } : {}),
+            ...(spaceVisionConfig ? { spaceVision: spaceVisionConfig } : {}),
+            ...sectorFogOpts,
             ...(s.darkness !== undefined ? { darkness: s.darkness } : {}),
             ...(s.globalLight !== undefined ? { globalLight: s.globalLight } : {}),
             weather: s.weather ?? "",

@@ -3,6 +3,7 @@ import { MayoBridgeClient } from "./bridge-client.mjs";
 import { registerCustomHandler, listRegisteredActions } from "./handlers/index.mjs";
 import { registerSystemAdapter, getSystemAdapter } from "./adapters/index.mjs";
 import { transitApi } from "./transit-engine.mjs";
+import { sensorApi } from "./sensor-engine.mjs";
 import {
   registerSessionLogSettings,
   registerSessionLogHooks,
@@ -107,6 +108,7 @@ Hooks.once("init", () => {
   });
 
   registerSessionLogSettings();
+  sensorApi.registerInit();
 });
 
 Hooks.once("ready", () => {
@@ -122,6 +124,7 @@ Hooks.once("ready", () => {
       registerSystemAdapter,
       getSystemAdapter,
       transit: transitApi,
+      sensors: sensorApi,
       sessionLog: {
         record: recordSessionEvent,
         get: getSessionLogEntries,
@@ -131,6 +134,7 @@ Hooks.once("ready", () => {
   }
 
   transitApi.registerSocketListener();
+  sensorApi.registerReady();
   registerSessionLogHooks();
 
   if (game.user?.isGM) {

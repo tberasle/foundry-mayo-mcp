@@ -11,6 +11,7 @@ import { compendiumHandlers } from "./compendiums.mjs";
 import { playlistHandlers } from "./playlists.mjs";
 import { rolltableHandlers } from "./rolltables.mjs";
 import { levelHandlers } from "./levels.mjs";
+import { sensorHandlers } from "./sensors.mjs";
 import { customHandlers } from "./custom.mjs";
 
 const HANDLERS = new Map(
@@ -28,6 +29,7 @@ const HANDLERS = new Map(
     ...playlistHandlers,
     ...rolltableHandlers,
     ...levelHandlers,
+    ...sensorHandlers,
     ...customHandlers
   })
 );

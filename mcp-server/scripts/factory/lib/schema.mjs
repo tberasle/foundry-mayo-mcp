@@ -911,6 +911,7 @@ export function fillDarkPockets(rawOrNormalizedSpec, options = {}) {
   const addedByScene = {};
 
   for (const scene of spec.scenes) {
+    if (["system", "orbit", "sector-chart"].includes(scene.role)) continue;
     const tierDefault = scene.tier ? TIER_SCENE_DEFAULTS[scene.tier] : null;
     const effectiveGlobalLight = scene.globalLight !== undefined ? scene.globalLight : tierDefault?.globalLight;
     if (effectiveGlobalLight !== false) continue;
@@ -1203,6 +1204,7 @@ export function normalizeBlueprint(rawSpec, options = {}) {
       tokens: Array.isArray(s.tokens) ? s.tokens : [],
       notes: Array.isArray(s.notes) ? s.notes : [],
       sounds,
+      ...(s.spaceVision && typeof s.spaceVision === "object" ? { spaceVision: { ...s.spaceVision } } : {}),
       ...(s.mawPortal ? { mawPortal: { ...s.mawPortal } } : {}),
       updates: s.updates && typeof s.updates === "object" ? s.updates : {}
     };
@@ -2031,7 +2033,8 @@ export function validateBlueprint(rawSpec, options = {}) {
     }
 
     // Zero-dark-pocket light check when globalLight === false (elliptical radius + 2D wall occlusion)
-    if (scene.globalLight === false) {
+    // Space scenes (system, orbit, sector-chart) are dynamically lit by player ship sensors.
+    if (scene.globalLight === false && !["system", "orbit", "sector-chart"].includes(scene.role)) {
       if (scene.lights.length === 0) {
         if (!isImportedScene) {
           errors.push(`${slabel}: globalLight is false but scene has 0 lights (zero-dark-pocket violation).`);

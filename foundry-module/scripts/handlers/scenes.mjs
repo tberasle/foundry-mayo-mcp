@@ -2,6 +2,7 @@ import {
   getFolderPath,
   getSceneImageRect,
   mcpGeneratedFlags,
+  MODULE_ID,
   resolveOrCreateFolder,
   resolveScene,
   resolveSceneCoordinates
@@ -93,6 +94,12 @@ export const sceneHandlers = {
       journalEntryPage: s.journalEntryPage ?? null,
       tokenVision: s.tokenVision,
       fogMode: getSceneFogState(s),
+      fog: {
+        mode: getSceneFogState(s),
+        overlay: s.fog?.overlay ?? null,
+        colors: s.fog?.colors ? foundry.utils.deepClone(s.fog.colors) : null
+      },
+      spaceVision: s.flags?.[MODULE_ID]?.spaceVision ? foundry.utils.deepClone(s.flags[MODULE_ID].spaceVision) : null,
       folder: s.folder ? getFolderPath(s.folder) : null,
       tokens: s.tokens.map((t) => ({
         id: t.id,
@@ -146,6 +153,10 @@ export const sceneHandlers = {
     activate = false,
     tokenVision = true,
     fogExploration = true,
+    fogOverlay,
+    fogExploredColor,
+    fogUnexploredColor,
+    spaceVision,
     darkness,
     globalLight,
     weather,
@@ -190,6 +201,18 @@ export const sceneHandlers = {
     const fogConfig = isV14Levels
       ? { mode: fogExploration ? (CONST.SCENE_FOG_MODES?.EXPLORED ?? 1) : 0 }
       : { exploration: fogExploration };
+    if (fogOverlay !== undefined) fogConfig.overlay = fogOverlay || null;
+    if (fogExploredColor !== undefined || fogUnexploredColor !== undefined) {
+      fogConfig.colors = {
+        ...(fogExploredColor !== undefined ? { explored: fogExploredColor } : {}),
+        ...(fogUnexploredColor !== undefined ? { unexplored: fogUnexploredColor } : {})
+      };
+    }
+
+    const flags = mcpGeneratedFlags({ batch, source: source ?? "scene" });
+    if (spaceVision && typeof spaceVision === "object") {
+      flags[MODULE_ID].spaceVision = spaceVision;
+    }
 
     const sceneData = foundry.utils.mergeObject(
       baseData,
@@ -224,7 +247,7 @@ export const sceneHandlers = {
         ...(playlistSoundId !== undefined ? { playlistSound: playlistSoundId || null } : {}),
         ...(journalId !== undefined ? { journal: journalId || null } : {}),
         ...(journalEntryPageId !== undefined ? { journalEntryPage: journalEntryPageId || null } : {}),
-        flags: mcpGeneratedFlags({ batch, source: source ?? "scene" }),
+        flags,
         ...(extraData && typeof extraData === "object" ? extraData : {})
       },
       { inplace: false }
@@ -333,6 +356,22 @@ export const sceneHandlers = {
         payload["fog.exploration"] = Boolean(payload.fogExploration);
       }
       delete payload.fogExploration;
+    }
+    if (payload.fogOverlay !== undefined) {
+      payload["fog.overlay"] = payload.fogOverlay || null;
+      delete payload.fogOverlay;
+    }
+    if (payload.fogExploredColor !== undefined) {
+      payload["fog.colors.explored"] = payload.fogExploredColor;
+      delete payload.fogExploredColor;
+    }
+    if (payload.fogUnexploredColor !== undefined) {
+      payload["fog.colors.unexplored"] = payload.fogUnexploredColor;
+      delete payload.fogUnexploredColor;
+    }
+    if (payload.spaceVision !== undefined) {
+      payload[`flags.${MODULE_ID}.spaceVision`] = payload.spaceVision;
+      delete payload.spaceVision;
     }
     if (payload.journalId !== undefined) {
       payload.journal = payload.journalId || null;

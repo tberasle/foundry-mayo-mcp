@@ -1,6 +1,6 @@
 {
   "name": "foundry-mayo-mcp",
-  "version": "0.4.3",
+  "version": "0.5.0",
   "description": "Self-hosted local MCP server and WebSocket bridge for Foundry VTT v14 (Antigravity & Gemini compatible)",
   "type": "module",
   "main": "dist/index.js",
@@ -11,7 +11,7 @@
     "build": "tsc",
     "start": "node dist/index.js",
     "dev": "tsx src/index.ts",
-    "test": "node --test scripts/test-pass1.mjs scripts/test-factory.mjs",
+    "test": "node --test scripts/test-pass1.mjs scripts/test-factory.mjs scripts/test-sensors.mjs",
     "setup-key": "node scripts/setup-key.mjs",
     "generate-cert": "node scripts/generate-cert.mjs"
   },

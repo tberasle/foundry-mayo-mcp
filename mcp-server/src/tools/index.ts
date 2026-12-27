@@ -13,6 +13,7 @@ import { registerCompendiumTools } from "./compendiums.js";
 import { registerPlaylistTools } from "./playlists.js";
 import { registerRollTableTools } from "./rolltables.js";
 import { registerLevelTools } from "./levels.js";
+import { registerSensorTools } from "./sensors.js";
 import { registerCustomTools } from "./custom.js";
 
 export function registerAllTools(server: McpServer, bridge: FoundryBridge, defaultUploadDir: string) {
@@ -29,5 +30,6 @@ export function registerAllTools(server: McpServer, bridge: FoundryBridge, defau
   registerPlaylistTools(server, bridge);
   registerRollTableTools(server, bridge);
   registerLevelTools(server, bridge);
+  registerSensorTools(server, bridge);
   registerCustomTools(server, bridge);
 }

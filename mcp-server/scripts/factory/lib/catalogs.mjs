@@ -356,9 +356,9 @@ export const TIER_SCENE_DEFAULTS = Object.freeze({
     gridType: 0,
     gridDistance: 500,
     gridUnits: "ft",
-    tokenVision: false,
-    fogExploration: false,
-    globalLight: true
+    tokenVision: true,
+    fogExploration: true,
+    globalLight: false
   }),
   "SPACE-SYSTEM": Object.freeze({
     longEdgePx: 3072,
@@ -366,9 +366,9 @@ export const TIER_SCENE_DEFAULTS = Object.freeze({
     gridType: 0,
     gridDistance: 1,
     gridUnits: "AU",
-    tokenVision: false,
-    fogExploration: false,
-    globalLight: true
+    tokenVision: true,
+    fogExploration: true,
+    globalLight: false
   }),
   "SPACE-SECTOR": Object.freeze({
     longEdgePx: 3072,
@@ -376,9 +376,9 @@ export const TIER_SCENE_DEFAULTS = Object.freeze({
     gridType: 0,
     gridDistance: 10,
     gridUnits: "LY",
-    tokenVision: false,
-    fogExploration: false,
-    globalLight: true
+    tokenVision: true,
+    fogExploration: true,
+    globalLight: false
   })
 });
 

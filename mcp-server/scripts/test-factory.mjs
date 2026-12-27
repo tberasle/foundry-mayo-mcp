@@ -2869,7 +2869,9 @@ test("33. Concise blueprint shorthands: existingLoot, importActors, relative fol
   assert.equal(n.actors[1].uuid, "Compendium.world.darkmatter-generated.Actor.d1");
   // Tier defaults
   assert.equal(n.scenes[0].gridUnits, "AU");
-  assert.equal(n.scenes[0].globalLight, true);
+  assert.equal(n.scenes[0].globalLight, false);
+  assert.equal(n.scenes[0].tokenVision, true);
+  assert.equal(n.scenes[0].fogExploration, true);
   assert.equal(n.scenes[1].globalLight, false);
   assert.equal(n.scenes[1].darkness, 0.45);
   assert.equal(n.scenes[1].folderPath, "Generated Systems/Uncharted Frontier/Short Reach/Planet Alpha");
