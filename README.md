@@ -86,6 +86,8 @@ Deterministic, campaign-agnostic Node CLI scripts under `mcp-server/scripts/` ta
 | :--- | :--- |
 | `mcp-server/scripts/foundry-client.mjs` | Shared WS proxy client + file upload helper (`--status` smoke check) |
 | `mcp-server/scripts/query-compendium.mjs` | Cached offline compendium query CLI (`refresh` / `summary` / `search` against `campaign-notes/compendium-index.json`, incl. Dark Matter spells & items; auto-updated on upsert) |
+| `mcp-server/scripts/query-graph.mjs` | Zero-dependency query & validation CLI for `campaign-notes/campaign-graph.json` (`summary` / `neighbors` / `path` / `list` / `validate`; supports `--repo-root`) |
+| `mcp-server/scripts/query-sector.mjs` | Zero-dependency query & validation CLI for `campaign-notes/sectors/<slug>/sector.json` & `verse-atlas.json` (`list` / `summary` / `stars` / `star` / `lanes` / `validate`; supports `--repo-root`) |
 | `mcp-server/scripts/factory/assemble-spec.mjs` | Composable fragment assembler merging lightweight root specs with `parts/{scenes,actors,loot,journals,rollTables}/*.json` |
 | `mcp-server/scripts/factory/validate-blueprint.mjs` | Pre-flight schema & convention linter (`--fragment` for standalone subagent checks; checks ≤4-level folders, `0..1` coords, token spacing + wall clearance, zero-dark-pocket + anti-washout lights, offline compendium UUIDs, Maw Portal enforcement, presets, audio catalogs, `@REF`/`$ref`, link reachability, assets, `sector.json`) |
 | `mcp-server/scripts/factory/build-review.mjs` | Generates `README.md`, per-map `.md` pages, and staged `<artifactDir>/*_review.md` carousel (including GM secret-star overlay & Visual QA overlays via `render-qa-overlay.ps1`) |

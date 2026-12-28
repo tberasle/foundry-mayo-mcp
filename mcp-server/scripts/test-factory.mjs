@@ -1887,7 +1887,7 @@ test("22. compileBlueprint: --sync passes replacePages/replaceItems, scopes inte
       sectorName: "Scope Sector",
       slug: "scope-sec",
       foundry: { sceneId: "SEC_CHART_77" },
-      stars: [{ id: "st-77", name: "TEST STAR", x: 0.5, y: 0.5, tier: "standard" }],
+      stars: [{ id: "maw-77", name: "MAW 77", x: 0.2, y: 0.5, tier: "maw", maw: true }, { id: "st-77", name: "TEST STAR", x: 0.5, y: 0.5, tier: "standard" }],
       lanes: []
     }),
     "utf8"
@@ -2607,7 +2607,7 @@ test("30. applySessionUpdates dry-run & live apply journals, tokens, actors, sec
       slug: "rev-sec",
       chartPath: "campaign-notes/sectors/rev-sec/sector_chart.jpg",
       foundry: { sceneId: "SC_SEC_40" },
-      stars: [{ id: "st-hidden", name: "Secret Star", x: 0.3, y: 0.3, hidden: true }],
+      stars: [{ id: "st-hidden", name: "Secret Star", x: 0.3, y: 0.3, hidden: true }, { id: "a", name: "Maw Anchor", x: 0.5, y: 0.5, tier: "maw", maw: true }],
       lanes: [{ from: "a", to: "st-hidden", type: "secret" }]
     }),
     "utf8"
@@ -4304,7 +4304,7 @@ test("50. Regression: markdownToFoundryHtml preserves Windows paths/inline code;
       sectorCode: "S99",
       sectorName: "Test Sec",
       slug: "test-sec",
-      stars: [{ id: "a", name: "A", x: 0.3, y: 0.3 }, { id: "b", name: "B", x: 0.7, y: 0.7 }],
+      stars: [{ id: "a", name: "A", x: 0.3, y: 0.3, tier: "maw", maw: true }, { id: "b", name: "B", x: 0.7, y: 0.7 }],
       lanes: [{ from: "a", to: "b", type: "secret", hidden: true }],
       foundry: { sceneId: "SC1" }
     }),
@@ -4901,16 +4901,6 @@ function makeSectorPostProcessFixture() {
   fs.mkdirSync(secDir, { recursive: true });
   fs.mkdirSync(forgeSpecDir, { recursive: true });
   fs.mkdirSync(lak13SpecDir, { recursive: true });
-
-  // Copy query-sector.mjs & query-graph.mjs so validator calls work inside temp repo
-  fs.copyFileSync(
-    path.join(REPO_ROOT, "campaign-notes", "query-sector.mjs"),
-    path.join(repoRoot, "campaign-notes", "query-sector.mjs")
-  );
-  fs.copyFileSync(
-    path.join(REPO_ROOT, "campaign-notes", "query-graph.mjs"),
-    path.join(repoRoot, "campaign-notes", "query-graph.mjs")
-  );
 
   // compendium-index.json with a rank-and-file actor so it's NOT flagged as duplicate Category-2 NPC
   fs.writeFileSync(
@@ -5581,4 +5571,86 @@ test("58. Regression: auditWorld detects missing compendium packs (renamed packs
   assert.equal(report.brokenRollTableResults.length, 2);
   assert.ok(report.brokenRollTableResults.some((r) => r.uuid === "Compendium.mage-hand-press-dark-matter.items.Item.old123" && /missing compendium pack/.test(r.reason)));
   assert.ok(report.brokenRollTableResults.some((r) => r.uuid === "Actor.DEAD99" && /missing live Actor/.test(r.reason)));
+});
+
+test("59. query-graph.mjs and query-sector.mjs support --repo-root validate (pass and fail)", () => {
+  const repoRoot = makeTempRepo();
+  const graphScript = path.join(REPO_ROOT, "mcp-server", "scripts", "query-graph.mjs");
+  const sectorScript = path.join(REPO_ROOT, "mcp-server", "scripts", "query-sector.mjs");
+  const graphPath = path.join(repoRoot, "campaign-notes", "campaign-graph.json");
+  const sectorDir = path.join(repoRoot, "campaign-notes", "sectors", "demo-sec");
+  const sectorPath = path.join(sectorDir, "sector.json");
+  fs.mkdirSync(sectorDir, { recursive: true });
+
+  // Valid graph
+  fs.writeFileSync(
+    graphPath,
+    JSON.stringify({
+      schemaVersion: 1,
+      campaign: "Demo",
+      lastUpdatedSession: 1,
+      nodes: [
+        { id: "a", type: "location", name: "A", status: "active", summary: "A" },
+        { id: "b", type: "npc", name: "B", status: "active", summary: "B" }
+      ],
+      edges: [{ from: "b", to: "a", rel: "at", secret: false, note: "At A" }]
+    }),
+    "utf8"
+  );
+  const gOk = execFileSync(process.execPath, [graphScript, "--repo-root", repoRoot, "validate"], { encoding: "utf8" });
+  assert.match(gOk, /Errors: 0/);
+
+  // Invalid graph (broken edge)
+  fs.writeFileSync(
+    graphPath,
+    JSON.stringify({
+      schemaVersion: 1,
+      campaign: "Demo",
+      lastUpdatedSession: 1,
+      nodes: [{ id: "a", type: "location", name: "A", status: "active", summary: "A" }],
+      edges: [{ from: "a", to: "missing", rel: "links", secret: false, note: "Bad" }]
+    }),
+    "utf8"
+  );
+  assert.throws(
+    () => execFileSync(process.execPath, [graphScript, "--repo-root", repoRoot, "validate"], { stdio: "pipe" }),
+    (err) => err.status === 1
+  );
+
+  // Valid sector
+  fs.writeFileSync(
+    sectorPath,
+    JSON.stringify({
+      sectorCode: "S90",
+      sectorName: "Demo Sector",
+      slug: "demo-sec",
+      stars: [
+        { id: "maw-1", name: "Maw One", x: 0.5, y: 0.5, tier: "maw", maw: true },
+        { id: "star-1", name: "Star One", x: 0.3, y: 0.4, tier: "minor" }
+      ],
+      borderGates: [],
+      lanes: [{ from: "maw-1", to: "star-1", type: "charted" }]
+    }),
+    "utf8"
+  );
+  const sOk = execFileSync(process.execPath, [sectorScript, "--repo-root", repoRoot, "validate"], { encoding: "utf8" });
+  assert.equal(JSON.parse(sOk).ok, true);
+
+  // Invalid sector (missing Maw + dangling lane)
+  fs.writeFileSync(
+    sectorPath,
+    JSON.stringify({
+      sectorCode: "S90",
+      sectorName: "Demo Sector",
+      slug: "demo-sec",
+      stars: [{ id: "star-1", name: "Star One", x: 0.3, y: 0.4, tier: "minor" }],
+      borderGates: [],
+      lanes: [{ from: "star-1", to: "ghost", type: "charted" }]
+    }),
+    "utf8"
+  );
+  assert.throws(
+    () => execFileSync(process.execPath, [sectorScript, "--repo-root", repoRoot, "validate"], { stdio: "pipe" }),
+    (err) => err.status === 1
+  );
 });

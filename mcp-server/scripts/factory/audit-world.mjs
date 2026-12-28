@@ -18,7 +18,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { withFoundryClient } from "../foundry-client.mjs";
 import { findRepoRoot, loadCompendiumIndex } from "./lib/catalogs.mjs";
-import { readJsonFile, toPosixPath } from "./lib/manifest.mjs";
+import { readJsonFile, resolveQueryScript, toPosixPath } from "./lib/manifest.mjs";
 
 const UUID_LINK_RE = /@UUID\[([^\]]+)\]/g;
 const COMP_UUID_RE = /^Compendium\.([^.]+\.[^.]+)\.([^.]+)\.([^.]+)$/;
@@ -42,10 +42,10 @@ async function runWithConcurrency(items, limit, fn) {
   return out;
 }
 
-function runValidateCli(scriptPath) {
-  if (!fs.existsSync(scriptPath)) return null;
+function runValidateCli(scriptPath, args = ["validate"]) {
+  if (!scriptPath || !fs.existsSync(scriptPath)) return null;
   try {
-    const out = execFileSync(process.execPath, [scriptPath, "validate"], {
+    const out = execFileSync(process.execPath, [scriptPath, ...args], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"]
     }).trim();
@@ -503,8 +503,16 @@ export async function auditWorld(client, opts = {}) {
 
   // 5. Run local validators if present
   const notesDir = path.join(repoRoot, "campaign-notes");
-  const graphValidation = runValidateCli(path.join(notesDir, "query-graph.mjs"));
-  const sectorValidation = runValidateCli(path.join(notesDir, "query-sector.mjs"));
+  const queryGraphScript = resolveQueryScript("query-graph.mjs", repoRoot);
+  const querySectorScript = resolveQueryScript("query-sector.mjs", repoRoot);
+  const graphValidation =
+    queryGraphScript && fs.existsSync(path.join(notesDir, "campaign-graph.json"))
+      ? runValidateCli(queryGraphScript, ["--repo-root", repoRoot, "validate"])
+      : null;
+  const sectorValidation =
+    querySectorScript && fs.existsSync(path.join(notesDir, "sectors"))
+      ? runValidateCli(querySectorScript, ["--repo-root", repoRoot, "validate"])
+      : null;
 
   const ok =
     brokenUuids.length === 0 &&

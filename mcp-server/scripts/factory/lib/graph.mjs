@@ -5,7 +5,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { readJsonFile, toPosixPath, writeJsonAtomic } from "./manifest.mjs";
+import { readJsonFile, resolveQueryScript, toPosixPath, writeJsonAtomic } from "./manifest.mjs";
 
 /**
  * Applies a structured patch ({ nodes, edges, removeNodeIds, removeEdges, lastUpdatedSession, createIfMissing })
@@ -107,10 +107,10 @@ export function upsertCampaignGraph(repoRoot, patch = {}, { validate = true } = 
   writeJsonAtomic(graphPath, graph);
 
   if (validate) {
-    const queryGraphScript = path.join(notesDir, "query-graph.mjs");
-    if (fs.existsSync(queryGraphScript)) {
+    const queryGraphScript = resolveQueryScript("query-graph.mjs", repoRoot);
+    if (queryGraphScript) {
       try {
-        execFileSync(process.execPath, [queryGraphScript, "validate"], { stdio: "pipe" });
+        execFileSync(process.execPath, [queryGraphScript, "--repo-root", repoRoot, "validate"], { stdio: "pipe" });
       } catch (err) {
         if (prevContent !== null) {
           fs.writeFileSync(graphPath, prevContent, "utf8");

@@ -8,7 +8,7 @@
  *   - world.list_changed (including embedded JournalEntryPages & Actor Items)
  *   - chat.list (contentMode: "text")
  *   - actors.get (view: "state") for every PC + Party Ship
- *   - campaign-notes/query-graph.mjs summary & query-sector.mjs list/summary
+ *   - mcp-server/scripts/query-graph.mjs summary & query-sector.mjs list/summary
  *   - locally modified campaign-notes/ text/json files since marker
  *
  * NEVER reads or summarizes the current session transcript — the LLM reads it in full.
@@ -23,7 +23,7 @@ import { fileURLToPath } from "node:url";
 import { withFoundryClient } from "../foundry-client.mjs";
 import { auditWorld, formatAuditMarkdown } from "./audit-world.mjs";
 import { findRepoRoot } from "./lib/catalogs.mjs";
-import { toPosixPath, writeJsonAtomic } from "./lib/manifest.mjs";
+import { resolveQueryScript, toPosixPath, writeJsonAtomic } from "./lib/manifest.mjs";
 
 const TEXT_EXTENSIONS = new Set([".md", ".txt", ".json", ".mjs", ".ps1"]);
 const SKIP_DIRS = new Set(["session-logs", "node_modules", ".git"]);
@@ -88,7 +88,7 @@ function scanModifiedNotes(campaignNotesDir, sinceMs) {
 }
 
 function runNodeScriptSafe(scriptPath, args) {
-  if (!fs.existsSync(scriptPath)) return null;
+  if (!scriptPath || !fs.existsSync(scriptPath)) return null;
   try {
     return execFileSync(process.execPath, [scriptPath, ...args], {
       encoding: "utf8",
@@ -322,19 +322,23 @@ export async function collectSessionBundle(client, opts = {}) {
 
   // 4. Local query CLIs + modified campaign-notes scan (never reads session transcript)
   const notesDir = path.join(repoRoot, "campaign-notes");
-  const graphSummary = runNodeScriptSafe(path.join(notesDir, "query-graph.mjs"), ["summary"]);
-  const sectorScript = path.join(notesDir, "query-sector.mjs");
+  const graphScript = resolveQueryScript("query-graph.mjs", repoRoot);
+  const graphSummary =
+    graphScript && fs.existsSync(path.join(notesDir, "campaign-graph.json"))
+      ? runNodeScriptSafe(graphScript, ["--repo-root", repoRoot, "summary"])
+      : null;
+  const sectorScript = resolveQueryScript("query-sector.mjs", repoRoot);
   const sectorSummaries = {};
-  if (fs.existsSync(sectorScript)) {
+  if (sectorScript && fs.existsSync(path.join(notesDir, "sectors"))) {
     if (opts.sector) {
-      sectorSummaries[opts.sector] = runNodeScriptSafe(sectorScript, ["summary", opts.sector]);
+      sectorSummaries[opts.sector] = runNodeScriptSafe(sectorScript, ["--repo-root", repoRoot, "summary", opts.sector]);
     } else {
-      const listRaw = runNodeScriptSafe(sectorScript, ["list"]);
+      const listRaw = runNodeScriptSafe(sectorScript, ["--repo-root", repoRoot, "list"]);
       if (listRaw && !listRaw.startsWith("ERROR:")) {
         try {
           for (const entry of JSON.parse(listRaw)) {
             if (entry?.slug) {
-              sectorSummaries[entry.slug] = runNodeScriptSafe(sectorScript, ["summary", entry.slug]);
+              sectorSummaries[entry.slug] = runNodeScriptSafe(sectorScript, ["--repo-root", repoRoot, "summary", entry.slug]);
             }
           }
         } catch {

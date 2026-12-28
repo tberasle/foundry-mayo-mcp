@@ -28,7 +28,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { withFoundryClient } from "../foundry-client.mjs";
 import { findRepoRoot, loadCompendiumIndex } from "./lib/catalogs.mjs";
-import { readJsonFile, toPosixPath, writeJsonAtomic } from "./lib/manifest.mjs";
+import { readJsonFile, resolveQueryScript, toPosixPath, writeJsonAtomic } from "./lib/manifest.mjs";
 
 const UUID_LINK_RE = /@UUID\[([^\]]+)\]/g;
 const COMP_UUID_RE = /^Compendium\.([^.]+\.[^.]+)\.([^.]+)\.([^.]+)$/;
@@ -1199,8 +1199,15 @@ export async function auditSector(client, opts = {}) {
   // 6. Graph & verse-atlas sync checks
   const graphSyncIssues = [];
   const notesDir = path.join(repoRoot, "campaign-notes");
-  const graphValidation = runValidateCli(path.join(notesDir, "query-graph.mjs"), ["validate"]);
-  const sectorValidation = runValidateCli(path.join(notesDir, "query-sector.mjs"), ["validate", sectorSlug]);
+  const queryGraphScript = resolveQueryScript("query-graph.mjs", repoRoot);
+  const querySectorScript = resolveQueryScript("query-sector.mjs", repoRoot);
+  const graphValidation =
+    queryGraphScript && fs.existsSync(path.join(notesDir, "campaign-graph.json"))
+      ? runValidateCli(queryGraphScript, ["--repo-root", repoRoot, "validate"])
+      : null;
+  const sectorValidation = querySectorScript
+    ? runValidateCli(querySectorScript, ["--repo-root", repoRoot, "validate", sectorSlug])
+    : null;
   if (graphValidation && !graphValidation.ok) {
     graphSyncIssues.push({ kind: "graph-validate-fail", message: graphValidation.output });
   }

@@ -6,6 +6,18 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const BUNDLED_SCRIPTS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+export function resolveQueryScript(scriptName, repoRoot) {
+  if (repoRoot) {
+    const inRepo = path.join(repoRoot, "mcp-server", "scripts", scriptName);
+    if (fs.existsSync(inRepo)) return inRepo;
+  }
+  const bundled = path.join(BUNDLED_SCRIPTS_DIR, scriptName);
+  return fs.existsSync(bundled) ? bundled : null;
+}
 
 export function hashFileSha256(filePath) {
   const buf = fs.readFileSync(filePath);

@@ -27,6 +27,7 @@ import {
   hashFileSha256,
   readExistingManifest,
   readJsonFile,
+  resolveQueryScript,
   toPosixPath,
   writeJsonAtomic,
   writeManifest
@@ -2036,10 +2037,10 @@ export async function compileBlueprint(rawSpec, client, opts = {}) {
       writeJsonAtomic(sectorJsonPath, sectorData);
 
       // Validate sector.json via query-sector.mjs (restoring prior file on failure)
-      const querySectorScript = path.join(repoRoot, "campaign-notes", "query-sector.mjs");
-      if (fs.existsSync(querySectorScript)) {
+      const querySectorScript = resolveQueryScript("query-sector.mjs", repoRoot);
+      if (querySectorScript) {
         try {
-          execFileSync(process.execPath, [querySectorScript, "validate", spec.sector.sectorSlug], {
+          execFileSync(process.execPath, [querySectorScript, "--repo-root", repoRoot, "validate", spec.sector.sectorSlug], {
             stdio: "pipe"
           });
         } catch (err) {
@@ -2341,9 +2342,9 @@ export async function compileBlueprint(rawSpec, client, opts = {}) {
         }
       }
 
-      const querySectorScript = path.join(repoRoot, "campaign-notes", "query-sector.mjs");
-      if (fs.existsSync(querySectorScript)) {
-        execFileSync(process.execPath, [querySectorScript, "validate", spec.sectorMeta.sectorSlug], { stdio: "pipe" });
+      const querySectorScript = resolveQueryScript("query-sector.mjs", repoRoot);
+      if (querySectorScript) {
+        execFileSync(process.execPath, [querySectorScript, "--repo-root", repoRoot, "validate", spec.sectorMeta.sectorSlug], { stdio: "pipe" });
       }
     }
 

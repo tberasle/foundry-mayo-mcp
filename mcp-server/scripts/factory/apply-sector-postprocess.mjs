@@ -25,7 +25,7 @@ import { markdownToFoundryHtml } from "../../dist/markdown.js";
 import { withFoundryClient } from "../foundry-client.mjs";
 import { findRepoRoot } from "./lib/catalogs.mjs";
 import { upsertCampaignGraph } from "./lib/graph.mjs";
-import { readJsonFile, toPosixPath, writeJsonAtomic } from "./lib/manifest.mjs";
+import { readJsonFile, resolveQueryScript, toPosixPath, writeJsonAtomic } from "./lib/manifest.mjs";
 
 const QUEST_UUID_TOKEN = "{{QUEST_COMPENDIUM_UUID}}";
 
@@ -590,10 +590,10 @@ export async function applySectorPostProcess(rawPlan, client, opts = {}) {
 
     writeJsonAtomic(sectorJsonPath, sectorData);
 
-    const querySectorScript = path.join(repoRoot, "campaign-notes", "query-sector.mjs");
-    if (fs.existsSync(querySectorScript)) {
+    const querySectorScript = resolveQueryScript("query-sector.mjs", repoRoot);
+    if (querySectorScript) {
       try {
-        execFileSync(process.execPath, [querySectorScript, "validate", plan.sectorSlug], { stdio: "pipe" });
+        execFileSync(process.execPath, [querySectorScript, "--repo-root", repoRoot, "validate", plan.sectorSlug], { stdio: "pipe" });
       } catch (err) {
         fs.writeFileSync(sectorJsonPath, prevSectorRaw, "utf8");
         throw err;

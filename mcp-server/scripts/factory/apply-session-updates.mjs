@@ -17,7 +17,7 @@ import { markdownToFoundryHtml } from "../../dist/markdown.js";
 import { withFoundryClient } from "../foundry-client.mjs";
 import { findRepoRoot } from "./lib/catalogs.mjs";
 import { upsertCampaignGraph } from "./lib/graph.mjs";
-import { readJsonFile, toPosixPath, writeJsonAtomic } from "./lib/manifest.mjs";
+import { readJsonFile, resolveQueryScript, toPosixPath, writeJsonAtomic } from "./lib/manifest.mjs";
 
 function resolveLocal(relPath, repoRoot) {
   return path.isAbsolute(relPath) ? relPath : path.join(repoRoot, relPath);
@@ -193,7 +193,7 @@ export async function applySessionUpdates(rawPlan, client, opts = {}) {
 
   // 5. Sector reveals (edit sector.json -> validate -> render-starmap.ps1 -> upload & update Sector Scene)
   const renderScript = path.join(repoRoot, ".agents", "skills", "dnd-battle-maps", "scripts", "render-starmap.ps1");
-  const querySectorScript = path.join(repoRoot, "campaign-notes", "query-sector.mjs");
+  const querySectorScript = resolveQueryScript("query-sector.mjs", repoRoot);
   for (const sr of plan.sectorReveals ?? []) {
     const sectorDir = path.join(repoRoot, "campaign-notes", "sectors", sr.sectorSlug);
     const sectorJsonPath = path.join(sectorDir, "sector.json");
@@ -233,9 +233,9 @@ export async function applySessionUpdates(rawPlan, client, opts = {}) {
     const prevSectorContent = fs.existsSync(sectorJsonPath) ? fs.readFileSync(sectorJsonPath, "utf8") : null;
     writeJsonAtomic(sectorJsonPath, sectorData);
 
-    if (fs.existsSync(querySectorScript)) {
+    if (querySectorScript) {
       try {
-        execFileSync(process.execPath, [querySectorScript, "validate", sr.sectorSlug], { stdio: "pipe" });
+        execFileSync(process.execPath, [querySectorScript, "--repo-root", repoRoot, "validate", sr.sectorSlug], { stdio: "pipe" });
       } catch (err) {
         if (prevSectorContent !== null) {
           fs.writeFileSync(sectorJsonPath, prevSectorContent, "utf8");
