@@ -12,9 +12,13 @@ export function registerFileTools(server: McpServer, bridge: FoundryBridge, defa
     "Browse files and directories in Foundry VTT's Data/ storage on the Raspberry Pi.",
     {
       path: z.string().optional().describe("Relative directory path under Foundry Data/ (e.g., 'assets/foundry-mayo-mcp')"),
-      extensions: z.array(z.string()).optional().describe("Optional list of file extensions to filter by (e.g., ['.webp', '.png'])")
+      extensions: z.array(z.string()).optional().describe("Optional list of file extensions to filter by (e.g., ['.webp', '.png'])"),
+      query: z.string().optional().describe("Optional filename/directory substring filter"),
+      limit: z.number().int().min(1).max(1000).optional().describe("Max files to return (default 200)"),
+      relative: z.boolean().optional().describe("Return filenames relative to target directory instead of repeating the full path prefix (default true)")
     },
-    async (params) => jsonResult(await bridge.request("files.browse", params))
+    async ({ limit = 200, relative = true, ...rest }) =>
+      jsonResult(await bridge.request("files.browse", { ...rest, limit, relative }))
   );
 
   server.tool(

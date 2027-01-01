@@ -8,7 +8,7 @@ import {
 } from "../utils.mjs";
 
 export const fileHandlers = {
-  "files.browse": async ({ path = "", source = "data", extensions } = {}) => {
+  "files.browse": async ({ path = "", source = "data", extensions, query, limit, relative = false } = {}) => {
     const FP = getFilePicker();
     const target = normalizeDataPath(path);
     const options = {};
@@ -16,11 +16,33 @@ export const fileHandlers = {
       options.extensions = extensions;
     }
     const res = await FP.browse(source, target, options);
+    const resolvedTarget = res.target ?? target;
+    let dirs = res.dirs ?? [];
+    let files = res.files ?? [];
+    if (query) {
+      const q = String(query).toLowerCase();
+      dirs = dirs.filter((d) => String(d).toLowerCase().includes(q));
+      files = files.filter((f) => String(f).toLowerCase().includes(q));
+    }
+    const totalFiles = files.length;
+    let truncated = false;
+    if (limit !== undefined && limit !== null) {
+      const cap = Math.min(Math.max(Number(limit) || 100, 1), 1000);
+      if (files.length > cap) {
+        files = files.slice(0, cap);
+        truncated = true;
+      }
+    }
+    if (relative && resolvedTarget) {
+      const prefix = resolvedTarget.replace(/\/+$/, "") + "/";
+      files = files.map((f) => (String(f).startsWith(prefix) ? String(f).slice(prefix.length) : f));
+    }
     return {
       source,
-      target: res.target ?? target,
-      dirs: res.dirs ?? [],
-      files: res.files ?? []
+      target: resolvedTarget,
+      dirs,
+      files,
+      ...(totalFiles !== files.length ? { totalFiles, truncated } : {})
     };
   },
 

@@ -261,10 +261,10 @@ export function batchSearchCompendium(cache, queries, flags = {}) {
 
 function cmdSearch(flags) {
   const hits = searchCompendiumEntries(loadCache(), flags);
-  if (String(flags.format || "json").toLowerCase() === "tsv") {
-    console.log(formatHitsTsv(hits));
-  } else {
+  if (String(flags.format || "tsv").toLowerCase() === "json") {
     console.log(JSON.stringify(hits));
+  } else {
+    console.log(formatHitsTsv(hits));
   }
 }
 

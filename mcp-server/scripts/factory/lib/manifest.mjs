@@ -75,10 +75,10 @@ export function readExistingManifest(manifestPath) {
   }
 }
 
-export function writeJsonAtomic(filePath, data) {
+export function writeJsonAtomic(filePath, data, opts = {}) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  const content = JSON.stringify(data, null, 2) + "\n";
+  const content = (opts?.compact ? JSON.stringify(data) : JSON.stringify(data, null, 2)) + "\n";
   try {
     fs.writeFileSync(tmpPath, content, "utf8");
     fs.renameSync(tmpPath, filePath);

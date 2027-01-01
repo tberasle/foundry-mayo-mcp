@@ -1,28 +1,71 @@
 import { getFolderPath, mcpGeneratedFlags, resolveOrCreateFolder } from "../utils.mjs";
+import { htmlToPlainText } from "../formatters.mjs";
 
 export const journalHandlers = {
-  "journals.list": async ({ folderPath } = {}) => {
+  "journals.list": async ({
+    folderPath,
+    query,
+    limit,
+    includePages = true,
+    includeOwnership = true
+  } = {}) => {
     let entries = game.journal.contents;
     if (folderPath) {
       const q = folderPath.toLowerCase();
       entries = entries.filter((j) => getFolderPath(j.folder).toLowerCase().includes(q));
     }
-    return entries.map((j) => ({
-      id: j.id,
-      uuid: j.uuid,
-      name: j.name,
-      folder: j.folder ? getFolderPath(j.folder) : null,
-      folderId: j.folder?.id ?? null,
-      ownership: j.ownership ?? null,
-      pages: j.pages.map((p) => ({ id: p.id, name: p.name, type: p.type, sort: p.sort }))
-    }));
+    if (query) {
+      const q = String(query).toLowerCase();
+      entries = entries.filter((j) => String(j.name ?? "").toLowerCase().includes(q));
+    }
+    if (limit !== undefined && limit !== null) {
+      entries = entries.slice(0, Math.min(Math.max(Number(limit) || 100, 1), 500));
+    }
+    return entries.map((j) => {
+      const out = {
+        id: j.id,
+        uuid: j.uuid,
+        name: j.name,
+        folder: j.folder ? getFolderPath(j.folder) : null,
+        folderId: j.folder?.id ?? null,
+        pageCount: j.pages?.size ?? j.pages?.length ?? 0,
+        gmOnly: (j.ownership?.default ?? 0) === 0
+      };
+      if (includeOwnership) out.ownership = j.ownership ?? null;
+      if (includePages) {
+        out.pages = j.pages.map((p) => ({ id: p.id, name: p.name, type: p.type, sort: p.sort }));
+      }
+      return out;
+    });
   },
 
-  "journals.get": async ({ journalId } = {}) => {
+  "journals.get": async ({
+    journalId,
+    pageId,
+    pageIds,
+    pageName,
+    includeContent = true,
+    contentMode = "html"
+  } = {}) => {
     const j =
       game.journal.get(journalId) ??
       game.journal.find((e) => e.name.toLowerCase() === String(journalId).toLowerCase());
     if (!j) throw new Error(`JournalEntry not found: "${journalId}"`);
+
+    let pages = [...j.pages.contents].sort((a, b) => (a.sort ?? 0) - (b.sort ?? 0));
+    const totalPages = pages.length;
+
+    const filterIds = new Set([
+      ...(pageId ? [String(pageId)] : []),
+      ...(Array.isArray(pageIds) ? pageIds.map(String) : [])
+    ]);
+    if (filterIds.size > 0) {
+      pages = pages.filter((p) => filterIds.has(p.id));
+    } else if (pageName) {
+      const q = String(pageName).toLowerCase();
+      const exact = pages.filter((p) => String(p.name ?? "").toLowerCase() === q);
+      pages = exact.length > 0 ? exact : pages.filter((p) => String(p.name ?? "").toLowerCase().includes(q));
+    }
 
     return {
       id: j.id,
@@ -30,15 +73,26 @@ export const journalHandlers = {
       name: j.name,
       folder: j.folder ? getFolderPath(j.folder) : null,
       ownership: j.ownership ?? null,
-      pages: j.pages.contents
-        .sort((a, b) => (a.sort ?? 0) - (b.sort ?? 0))
-        .map((p) => ({
+      totalPages,
+      pages: pages.map((p) => {
+        const rawContent = p.text?.content ?? null;
+        const pageOut = {
           id: p.id,
           name: p.name,
-          type: p.type,
-          content: p.text?.content ?? null,
-          src: p.src ?? null
-        }))
+          type: p.type
+        };
+        if (includeContent) {
+          pageOut.content =
+            rawContent === null
+              ? null
+              : contentMode === "text"
+                ? htmlToPlainText(rawContent)
+                : rawContent;
+        }
+        if (p.src) pageOut.src = p.src;
+        else if (includeContent && contentMode === "html") pageOut.src = null;
+        return pageOut;
+      })
     };
   },
 

@@ -2432,7 +2432,8 @@ function parseArgs(argv) {
     allowCustomAudio: false,
     skipSector: false,
     summary: false,
-    json: false
+    json: false,
+    pretty: false
   };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -2445,6 +2446,7 @@ function parseArgs(argv) {
     else if (a === "--skip-sector") opts.skipSector = true;
     else if (a === "--summary") opts.summary = true;
     else if (a === "--json") opts.json = true;
+    else if (a === "--pretty") opts.pretty = true;
     else if (!a.startsWith("-") && !opts.specPath) opts.specPath = a;
   }
   return opts;
@@ -2505,11 +2507,11 @@ if (isMain) {
       };
       console.log(JSON.stringify(compact));
     } else {
-      console.log(JSON.stringify(result, null, opts.json ? 0 : 2));
+      console.log(JSON.stringify(result, null, opts.pretty ? 2 : 0));
     }
   } catch (err) {
     const payload = err.factoryFailure ?? { ok: false, error: err.message };
-    console.error(JSON.stringify(payload, null, 2));
+    console.error(JSON.stringify(payload));
     process.exit(1);
   }
 }

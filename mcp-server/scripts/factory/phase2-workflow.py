@@ -59,9 +59,9 @@ READ_FENCE = (
     "STRICT READ FENCE: Read ONLY the exact image file path(s) listed in this prompt. "
     "Do NOT read schema.mjs, formatters.mjs, catalogs.mjs, refs.mjs, validate-blueprint.mjs, "
     "assemble-spec.mjs, render-qa-overlay.ps1, SKILL.md, or prior system-spec.json files. "
-    "Use the embedded JSON template(s) below verbatim. Validate each written file ONCE with "
-    "`node mcp-server/scripts/factory/validate-blueprint.mjs <file> --fragment <kind>`, fix any "
-    "error it reports, and NEVER touch Foundry VTT or run apply-blueprint.mjs."
+    "Use the embedded JSON template(s) below verbatim. After writing ALL your JSON files, validate them in ONE batch call: "
+    "`node mcp-server/scripts/factory/validate-blueprint.mjs <file1> <file2> ... --fragment <kind>` "
+    "(or `--dir <partsDir>` for mixed kinds), fix any error it reports, and NEVER touch Foundry VTT or run apply-blueprint.mjs."
 )
 
 
@@ -95,7 +95,8 @@ def build_jobs(manifest, sections):
 
     space_cfg = manifest.get("space")
     if space_cfg:
-        tpl = pick_templates(sections, ["preset-quicklist", "space-scene"])
+        preset_key = "space-presets" if "space-presets" in sections else "preset-quicklist"
+        tpl = pick_templates(sections, [preset_key, "space-scene"])
         grid_paths = space_cfg.get("gridPaths") or []
         if grid_paths:
             img_block = "\n".join(f"- `{p}`" for p in grid_paths)
@@ -113,17 +114,9 @@ def build_jobs(manifest, sections):
             f"## Assignment\n{space_cfg['brief']}\n\n"
             f"Return in `coordinates` the normalized `(x, y, radiusX, radiusY)` of every celestial body "
             f"on the system map, hero docking/landing target on each orbit map, any moon portal positions, "
-            f"and each scene's `startArea`.\n\n"
-            f"UNMAPPED BODY SCANS (GM-ONLY, default: 0): For every unmapped planet, moon, or orbital station "
-            f"(no child orbit/surface/interior map) — including any background celestial bodies or stations "
-            f"rendered in the generated space map artwork — add a GM-only `area` or `secret` map note containing "
-            f"a **Passive Scan** (1-2 sentences) and an **Active Scan** level-scaled Dark Matter 5e skill check "
-            f"(DC 12-16 Data/Technology/Investigation/Arcana/Nature/Perception) yielding worthwhile intel, "
-            f"tactical advantage, hazard bypass, or sellable telemetry (150-300 cr).\n\n"
-            f"SAVE BRIEF (SCENE JOURNAL NOTES): For any space or orbital scene that has GM-provided or Gate-1 "
-            f"SAVE notes, populate `scene.save` (`summary?`, `stakes`, `action`, `visceral`, `escalations`). "
-            f"The compiler publishes it as the top-sorted `Scene Brief (SAVE)` page bound directly to the "
-            f"scene's native Foundry Journal Notes.\n\n{tpl}"
+            f"and each scene's `startArea`. Pin every unmapped celestial body or station visible in the artwork "
+            f"with a GM-only (`default: 0`) Passive + Active Scan note (DC 12–16 skill check, 150–300 cr telemetry or intel). "
+            f"Populate `scene.save` (`summary?`, `stakes`, `action`, `visceral`, `escalations`) for any scene with SAVE notes.\n\n{tpl}"
         )
         jobs.append({
             "role": space_cfg.get("role", "Space Cartographer"),
@@ -138,8 +131,8 @@ def build_jobs(manifest, sections):
             f"You are the Cast & Portrait Artist for **{slug}**.\n\n"
             f"{READ_FENCE}\n\n"
             f"## Shared Context\n{lore}\n\n"
-            f"## Image to Read (ONCE, MediaResolution: \"high\")\n"
-            f"- `{actor_cfg['contactSheetPath']}` *(only open an individual token if a crop looks clearly broken)*\n\n"
+            f"## Image to Read (ONCE, MediaResolution: \"medium\")\n"
+            f"- `{actor_cfg['contactSheetPath']}` *(open an individual token at \"high\" ONLY if a crop looks broken)*\n\n"
             f"## Output Directory\n`{parts_dir}/actors/`\n\n"
             f"## Assignment\n{actor_cfg['brief']}\n\n"
             f"Flag any baked-in text, artifacts, or bad crops in `visualFlags`.\n\n{tpl}"
@@ -152,7 +145,8 @@ def build_jobs(manifest, sections):
 
     narr_cfg = manifest.get("narrative")
     if narr_cfg:
-        tpl = pick_templates(sections, ["preset-quicklist", "loot", "journal", "rollTable"])
+        preset_key = "ref-syntax" if "ref-syntax" in sections else "preset-quicklist"
+        tpl = pick_templates(sections, [preset_key, "loot", "journal", "rollTable"])
         prompt = (
             f"You are the Narrative & Loot Scribe for **{slug}**.\n\n"
             f"{READ_FENCE}\n\n"
@@ -160,13 +154,10 @@ def build_jobs(manifest, sections):
             f"## Output Directories\n"
             f"- `{parts_dir}/loot/`\n- `{parts_dir}/journals/`\n- `{parts_dir}/rollTables/`\n\n"
             f"## Assignment\n{narr_cfg['brief']}\n\n"
-            f"Validate each file with `--fragment loot|journal|rollTable`. "
-            f"Structure encounter sections in GM location/dossier pages using concise **SAVE** cues "
-            f"(`Stakes` beyond HP, dynamic `Action` elements, quick `Visceral` zoom-in reminders, and "
-            f"flexible drop-in `Escalations` — never rigidly scripted). "
-            f"Include a GM-only page named `Unmapped Celestial & Station Scans (GM)` inside the GM System Dossier "
-            f"(`gmOnly: true`, `default: 0`) summarizing scan checks/DCs/rewards for unmapped bodies, and keep "
-            f"`Player Sensor Scan` strictly spoiler-free.\n\n{tpl}"
+            f"Validate all written files in ONE call via `node mcp-server/scripts/factory/validate-blueprint.mjs --dir {parts_dir}` (or pass your written files). "
+            f"Use concise **SAVE** cues (`Stakes`, `Action`, `Visceral`, flexible drop-in `Escalations`) in GM encounter pages, "
+            f"include a GM-only `Unmapped Celestial & Station Scans (GM)` page (`gmOnly: true`, `default: 0`) in the GM System Dossier, "
+            f"and keep `Player Sensor Scan` spoiler-free and `gmOnly: true` (`default: 0`).\n\n{tpl}"
         )
         jobs.append({
             "role": narr_cfg.get("role", "Narrative & Loot Scribe"),
@@ -175,7 +166,8 @@ def build_jobs(manifest, sections):
         })
 
     for group in manifest.get("tacticalGroups", []):
-        tpl = pick_templates(sections, ["preset-quicklist", "tactical-scene"])
+        preset_key = "tactical-presets" if "tactical-presets" in sections else "preset-quicklist"
+        tpl = pick_templates(sections, [preset_key, "tactical-scene"])
         scene_sections = []
         img_lines = []
         for sc in group["scenes"]:
@@ -193,7 +185,7 @@ def build_jobs(manifest, sections):
             + "\n\n"
             + "\n\n".join(scene_sections)
             + "\n\nReturn in `coordinates` each scene key's exact `startArea` `{x, y}` and any interior lift/door link zone `{type, x, y, width, height}`. "
-            + "SAVE BRIEF (SCENE JOURNAL NOTES): Any scene with GM-supplied or Gate-1 SAVE notes MUST populate `scene.save` (`summary?`, `stakes`, `action`, `visceral`, `escalations`), which auto-publishes as Page 1 (`Scene Brief (SAVE)`) bound to the scene's native Foundry Journal Notes; also add SAVE-structured `encounter` map notes tied to interactive features visible on the map (keep escalations as flexible drop-in options, not rigid scripts).\n\n"
+            + "Populate `scene.save` (`summary?`, `stakes`, `action`, `visceral`, `escalations`) for any scene with SAVE notes plus SAVE-structured `encounter` map pins anchored to visible features.\n\n"
             + tpl
         )
         jobs.append({
@@ -246,7 +238,7 @@ async def main():
         "results": results,
         "tokensByRole": token_summary,
         "tokensTotal": total,
-    }, indent=2))
+    }, separators=(",", ":")))
 
 
 await main()

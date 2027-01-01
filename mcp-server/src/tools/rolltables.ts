@@ -36,11 +36,15 @@ export function registerRollTableTools(server: McpServer, bridge: FoundryBridge)
         .describe("Ordered RollTable entries for operation='createOrUpdate'"),
       displayChat: z.boolean().optional().describe("Post rolled result to chat (operation='roll', default true)"),
       whisperToGM: z.boolean().optional().describe("Whisper rolled result to GM (operation='roll', default true)"),
+      returnResults: z.boolean().optional().describe("Echo full results array back on operation='createOrUpdate' (default false)"),
       batch: z.string().optional().describe("Optional MCP provenance batch tag"),
       source: z.string().optional().describe("Optional MCP provenance source tag")
     },
-    async (params) => {
-      const payload: Record<string, unknown> = { ...params };
+    async ({ returnResults, ...params }) => {
+      const payload: Record<string, unknown> = {
+        ...params,
+        ...(params.operation === "createOrUpdate" ? { returnResults: returnResults ?? false } : {})
+      };
       if (params.description) {
         payload.description = markdownToFoundryHtml(params.description);
       }

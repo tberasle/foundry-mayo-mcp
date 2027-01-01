@@ -181,6 +181,33 @@ export function formatChatMessage(m, { contentMode = "text", resolveUserName } =
 }
 
 /**
+ * Losslessly deduplicates identical repeated dnd5e item/spell rule card descriptions
+ * within a batch of formatted chat messages. Keeps full content on first occurrence of an
+ * identical (itemUuid, content) pair and replaces subsequent repeats with a compact pointer
+ * while preserving every roll, target, crit, whisper, speaker, timestamp, and flavor field.
+ */
+export function dedupeChatCards(messages) {
+  if (!Array.isArray(messages) || messages.length === 0) return messages ?? [];
+  const seen = new Map(); // key -> first message id
+  return messages.map((m) => {
+    const content = typeof m?.content === "string" ? m.content : "";
+    const itemKey = m?.meta?.itemUuid || m?.meta?.itemId || m?.meta?.activityUuid || null;
+    if (!itemKey || content.length < 180) return m;
+    const sig = `${itemKey}::${content}`;
+    const firstId = seen.get(sig);
+    if (firstId) {
+      return {
+        ...m,
+        content: `[repeat item card: see ${firstId}]`,
+        cardRepeatedFrom: firstId
+      };
+    }
+    seen.set(sig, m.id);
+    return m;
+  });
+}
+
+/**
  * Convert live Foundry v14 values (including `Set` and `Map` on DataModel fields)
  * into plain JSON-safe values so `JSON.stringify` never turns a `Set` into `{}`.
  */
@@ -790,6 +817,47 @@ export function formatCompendiumSummary(
         name: p.name,
         type: p.type
       }))
+    };
+  }
+
+  if (documentName === "Scene") {
+    return {
+      ...base,
+      width: docObj.width ?? null,
+      height: docObj.height ?? null,
+      gridSize: docObj.grid?.size ?? null,
+      gridDistance: docObj.grid?.distance ?? null,
+      gridUnits: docObj.grid?.units ?? null,
+      background: docObj.background?.src ?? null,
+      wallCount: getCollectionArray(docObj.walls).length,
+      lightCount: getCollectionArray(docObj.lights).length,
+      tokenCount: getCollectionArray(docObj.tokens).length,
+      noteCount: getCollectionArray(docObj.notes).length,
+      soundCount: getCollectionArray(docObj.sounds).length
+    };
+  }
+
+  if (documentName === "RollTable") {
+    const results = getCollectionArray(docObj.results);
+    return {
+      ...base,
+      formula: docObj.formula ?? "",
+      description: htmlToPlainText(docObj.description ?? ""),
+      resultCount: results.length,
+      results: results.map((r) => ({
+        range: r.range,
+        name: r.name || htmlToPlainText(r.description ?? r.text ?? "").slice(0, 120)
+      }))
+    };
+  }
+
+  if (documentName === "Playlist") {
+    const sounds = getCollectionArray(docObj.sounds);
+    return {
+      ...base,
+      mode: docObj.mode ?? null,
+      soundCount: sounds.length,
+      sounds: sounds.map((s) => ({ name: s.name, path: s.path, volume: s.volume }))
     };
   }
 

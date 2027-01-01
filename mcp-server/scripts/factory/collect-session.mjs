@@ -187,8 +187,31 @@ export function formatTelemetryMarkdown(bundle) {
   }
   if (bundle.sectorSummaries && Object.keys(bundle.sectorSummaries).length > 0) {
     lines.push("## Sector Summaries");
+    const activeFolder = String(bundle.world?.activeScene?.folder ?? "").toLowerCase();
     for (const [slug, text] of Object.entries(bundle.sectorSummaries)) {
-      lines.push(`### \`${slug}\``, "```json", text, "```");
+      let parsed = null;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        parsed = null;
+      }
+      if (!parsed || typeof parsed !== "object") {
+        lines.push(`- \`${slug}\`: ${String(text).slice(0, 200)}`);
+        continue;
+      }
+      const secName = parsed.sectorName || slug;
+      const code = parsed.sectorCode ? ` (${parsed.sectorCode})` : "";
+      const st = parsed.stars ?? {};
+      const starStat = `${st.built ?? 0}/${st.total ?? 0} built${st.hidden ? `, ${st.hidden} hidden` : ""}`;
+      const isActive =
+        Object.keys(bundle.sectorSummaries).length === 1 ||
+        (activeFolder && (activeFolder.includes(slug.toLowerCase()) || activeFolder.includes(secName.toLowerCase())));
+      lines.push(`- **${secName}**${code} \`${slug}\` — ${starStat}${parsed.laneCount != null ? `, ${parsed.laneCount} lanes` : ""}`);
+      if (isActive && Array.isArray(parsed.factions) && parsed.factions.length > 0) {
+        for (const f of parsed.factions) {
+          lines.push(`  - *${f.name}*: ${f.clock || f.goal || "active"}`);
+        }
+      }
     }
   }
   if (bundle.hygiene) {
@@ -373,8 +396,10 @@ export async function collectSessionBundle(client, opts = {}) {
   fs.mkdirSync(outDir, { recursive: true });
   const label = session > 0 ? `session-${session}` : "session-latest";
   const bundlePath = path.join(outDir, `${label}-bundle.json`);
+  const sessionLogPath = path.join(outDir, `${label}-log.json`);
   const telemetryMdPath = path.join(outDir, `${label}-telemetry.md`);
-  writeJsonAtomic(bundlePath, bundle);
+  writeJsonAtomic(bundlePath, bundle, { compact: true });
+  writeJsonAtomic(sessionLogPath, sessionLog ?? { events: logEvents, summary: null }, { compact: true });
   fs.writeFileSync(telemetryMdPath, formatTelemetryMarkdown(bundle), "utf8");
 
   return {
@@ -384,6 +409,7 @@ export async function collectSessionBundle(client, opts = {}) {
     markerFound: Boolean(marker),
     markerLabel: marker?.label ?? null,
     bundlePath: toPosixPath(bundlePath),
+    sessionLogPath: toPosixPath(sessionLogPath),
     telemetryMdPath: toPosixPath(telemetryMdPath),
     counts: {
       sessionLogEvents: logEvents.length,

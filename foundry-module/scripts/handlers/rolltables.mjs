@@ -54,6 +54,7 @@ export const rolltableHandlers = {
     results,
     displayChat = true,
     whisperToGM = true,
+    returnResults = true,
     batch,
     source
   } = {}) => {
@@ -181,7 +182,7 @@ export const rolltableHandlers = {
           return {
             action: "updated",
             ...summarizeTable(existing),
-            results: finalResults.map(summarizeResult)
+            ...(returnResults ? { results: finalResults.map(summarizeResult) } : {})
           };
         }
 
@@ -205,7 +206,7 @@ export const rolltableHandlers = {
         return {
           action: "created",
           ...summarizeTable(created),
-          results: (created.results?.contents ?? []).map(summarizeResult)
+          ...(returnResults ? { results: (created.results?.contents ?? []).map(summarizeResult) } : {})
         };
       }
 

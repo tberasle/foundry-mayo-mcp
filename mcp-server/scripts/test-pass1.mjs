@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { jsonResult } from "../dist/tools/helpers.js";
 import {
   collectChangedDocuments,
+  dedupeChatCards,
   expandLightInputs,
   expandWallInputs,
   extractShipSummary,
@@ -17,6 +18,9 @@ import {
   stripFoundryBookkeeping,
   toPlainJson
 } from "../../foundry-module/scripts/formatters.mjs";
+import { handleAction } from "../../foundry-module/scripts/handlers/index.mjs";
+import { journalHandlers } from "../../foundry-module/scripts/handlers/journals.mjs";
+import { compendiumHandlers } from "../../foundry-module/scripts/handlers/compendiums.mjs";
 import { BaseSystemAdapter } from "../../foundry-module/scripts/adapters/base.mjs";
 import { Dnd5eSystemAdapter } from "../../foundry-module/scripts/adapters/dnd5e.mjs";
 import { DEFAULT_PACKS } from "./query-compendium.mjs";
@@ -1014,6 +1018,104 @@ test("v14 levels/level handling on tokens.list, scenes.get, walls/lights/sounds,
     globalThis.canvas = prevCanvas;
     globalThis.foundry = prevFoundry;
     globalThis.CONST = prevConst;
+  }
+});
+
+test("Token efficiency upgrades: dedupeChatCards, compendium Scene/RollTable summary, journals.get text/page filter, compact compendiums.search, and batch.execute", async () => {
+  // 1. Lossless dedupeChatCards
+  const longCard = "Laser Rifle — Ranged Weapon Attack: +7 to hit, range 80/240 ft., one target. Hit: 2d8 + 4 radiant damage. Reload (10 shots). Two-handed. Fires coherent pulses of focused light energy across long engagements.";
+  const msgs = [
+    { id: "m1", speaker: "Kairo", content: longCard, rolls: [{ formula: "1d20+7", total: 19 }], meta: { itemUuid: "Item.laser1" } },
+    { id: "m2", speaker: "Kairo", content: longCard, rolls: [{ formula: "1d20+7", total: 24, isCritical: true }], meta: { itemUuid: "Item.laser1" } },
+    { id: "m3", speaker: "Kairo", content: longCard + " Custom overcharge effect!", rolls: [{ formula: "1d20+7", total: 12 }], meta: { itemUuid: "Item.laser1" } }
+  ];
+  const deduped = dedupeChatCards(msgs);
+  assert.equal(deduped[0].content, longCard);
+  assert.match(deduped[1].content, /repeat item card: see m1/);
+  assert.equal(deduped[1].rolls[0].isCritical, true);
+  assert.equal(deduped[2].content, msgs[2].content); // distinct text never stripped
+  recordSaving("chat.list repeated item cards (3 msgs)", JSON.stringify(msgs).length, JSON.stringify(deduped).length);
+
+  // 2. formatCompendiumSummary handles Scene & RollTable cleanly
+  const sceneSum = formatCompendiumSummary(
+    { width: 2000, height: 2000, grid: { size: 100, distance: 5, units: "ft" }, background: { src: "deck.jpg" }, walls: [{ _id: "w1" }, { _id: "w2" }], lights: [{ _id: "l1" }], tokens: [], notes: [], sounds: [] },
+    { documentName: "Scene", uuid: "Compendium.world.ships.Scene.s1", id: "s1", name: "Deck 1" }
+  );
+  assert.equal(sceneSum.wallCount, 2);
+  assert.equal(sceneSum.lightCount, 1);
+  assert.equal(sceneSum.data, undefined);
+
+  // 3. journals.get pageName + contentMode: "text" preserves @UUID & strips HTML; batch.execute runs multiple calls
+  const prevGame = globalThis.game;
+  try {
+    const j1 = {
+      id: "j1",
+      uuid: "JournalEntry.j1",
+      name: "Sector Atlas",
+      folder: null,
+      ownership: { default: 0, gm1: 3 },
+      pages: Object.assign(
+        [
+          { id: "p1", name: "Overview", type: "text", sort: 0, text: { content: "<p>See @UUID[Scene.s1]{Hub} &amp; details.</p>" } },
+          { id: "p2", name: "Factions", type: "text", sort: 10, text: { content: "<p>Faction clock 2/4.</p>" } }
+        ],
+        { size: 2 }
+      )
+    };
+    j1.pages.contents = [...j1.pages];
+    j1.pages.map = Array.prototype.map.bind(j1.pages);
+
+    const mockPack = {
+      collection: "world.dm-test",
+      documentName: "Actor",
+      metadata: { label: "DM Test Pack" },
+      folders: { contents: [] },
+      getIndex: async () => ({
+        contents: [
+          { _id: "a1", name: "Vect Scout", type: "npc", img: "tokens/vect.png" },
+          { _id: "a2", name: "Vect Drone", type: "npc", img: "tokens/drone.png" }
+        ]
+      })
+    };
+
+    globalThis.game = {
+      journal: {
+        contents: [j1],
+        get: (id) => (id === "j1" ? j1 : null),
+        find: (fn) => [j1].find(fn) ?? null
+      },
+      packs: { contents: [mockPack], get: (id) => (id === mockPack.collection ? mockPack : null) }
+    };
+
+    const jText = await journalHandlers["journals.get"]({ journalId: "j1", pageName: "Overview", contentMode: "text" });
+    assert.equal(jText.totalPages, 2);
+    assert.equal(jText.pages.length, 1);
+    assert.equal(jText.pages[0].content, "See @UUID[Scene.s1]{Hub} & details.");
+
+    const jListCompact = await journalHandlers["journals.list"]({ includePages: false, includeOwnership: false });
+    assert.equal(jListCompact[0].pageCount, 2);
+    assert.equal(jListCompact[0].gmOnly, true);
+    assert.equal(jListCompact[0].pages, undefined);
+    assert.equal(jListCompact[0].ownership, undefined);
+
+    const cCompact = await compendiumHandlers["compendiums.search"]({ query: "vect", compact: true, includeImg: false });
+    const cLegacy = await compendiumHandlers["compendiums.search"]({ query: "vect", compact: false });
+    assert.equal(cCompact.packs["world.dm-test"], "DM Test Pack");
+    assert.equal(cCompact.results.length, 2);
+    assert.equal(cCompact.results[0].img, undefined);
+    recordSaving("compendiums.search compact vs legacy", JSON.stringify(cLegacy).length, JSON.stringify(cCompact).length);
+
+    const batchRes = await handleAction("batch.execute", {
+      calls: [
+        { action: "journals.list", params: { includePages: false, includeOwnership: false } },
+        { action: "journals.get", params: { journalId: "j1", pageName: "Factions", contentMode: "text" } }
+      ]
+    });
+    assert.equal(batchRes.okCount, 2);
+    assert.equal(batchRes.errorCount, 0);
+    assert.equal(batchRes.results[1].result.pages[0].content, "Faction clock 2/4.");
+  } finally {
+    globalThis.game = prevGame;
   }
 });
 

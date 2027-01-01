@@ -26,25 +26,44 @@ export function registerCompendiumTools(server: McpServer, bridge: FoundryBridge
       fields: z
         .array(z.string())
         .optional()
-        .describe("Optional extra index fields to include (e.g., ['system.details.cr', 'folder'])")
+        .describe("Optional extra index fields to include (e.g., ['system.details.cr', 'folder'])"),
+      compact: z
+        .boolean()
+        .optional()
+        .describe("Lift repeated pack labels to a top-level packs map (default true; false returns legacy flat rows)"),
+      includeImg: z
+        .boolean()
+        .optional()
+        .describe("Include img path on each compact row (default false)")
     },
-    async (params) => jsonResult(await bridge.request("compendiums.search", params))
+    async ({ compact = true, includeImg = false, ...rest }) =>
+      jsonResult(await bridge.request("compendiums.search", { ...rest, compact, includeImg }))
   );
 
   server.tool(
     "foundry_get_compendium_document",
-    "Inspect a Compendium document (Actor, Item, Spell, etc.) without importing it into the world.",
+    "Inspect one or more Compendium documents (Actor, Item, Spell, Scene, RollTable, etc.) without importing them. Defaults to compact 'summary' view; pass view='full' for raw Foundry data.",
     {
       uuid: z.string().optional().describe("Compendium UUID returned by foundry_search_compendium"),
+      uuids: z.array(z.string()).max(25).optional().describe("Batch inspect multiple Compendium UUIDs in one call"),
       packId: z.string().optional(),
       documentId: z.string().optional(),
-      includeItems: z.boolean().optional().describe("Include full embedded Item objects (default true)"),
+      includeItems: z.boolean().optional().describe("Include full embedded Item objects when view='full' (default true)"),
       view: z
-        .enum(["full", "summary"])
+        .enum(["summary", "full"])
         .optional()
-        .describe("Detail level: 'full' (default, complete document minus internal _stats/ownership/sort) or 'summary' (compact labeled statblock/item digest)")
+        .describe("Detail level: 'summary' (default, compact statblock/item/scene/table digest) or 'full' (complete document minus internal bookkeeping)")
     },
-    async (params) => jsonResult(await bridge.request("compendiums.get", params))
+    async ({ uuids, view = "summary", ...rest }) => {
+      if (Array.isArray(uuids) && uuids.length > 0) {
+        const calls = uuids.map((u) => ({
+          action: "compendiums.get",
+          params: { uuid: u, view, includeItems: rest.includeItems }
+        }));
+        return jsonResult(await bridge.request("batch.execute", { calls }));
+      }
+      return jsonResult(await bridge.request("compendiums.get", { ...rest, view }));
+    }
   );
 
   server.tool(

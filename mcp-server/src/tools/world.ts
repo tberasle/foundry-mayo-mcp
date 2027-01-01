@@ -23,7 +23,12 @@ export function registerWorldTools(server: McpServer, bridge: FoundryBridge) {
         });
       }
       const status = await bridge.request("world.status", params);
-      return jsonResult({ connected: true, session, world: status });
+      const { foundryMeta: _dupMeta, ...compactSession } = session;
+      return jsonResult({
+        connected: true,
+        session: compactSession,
+        world: status
+      });
     }
   );
 
@@ -52,7 +57,11 @@ export function registerWorldTools(server: McpServer, bridge: FoundryBridge) {
       contentMode: z
         .enum(["text", "html"])
         .optional()
-        .describe("Content format: 'text' (default, lossless HTML-to-plain-text) or 'html' (raw HTML)")
+        .describe("Content format: 'text' (default, lossless HTML-to-plain-text) or 'html' (raw HTML)"),
+      dedupeCards: z
+        .boolean()
+        .optional()
+        .describe("Losslessly deduplicate identical repeated dnd5e item/spell rule card text (default true; preserves first full card and all rolls/metadata)")
     },
     async (params) => jsonResult(await bridge.request("chat.list", params))
   );
@@ -170,12 +179,34 @@ export function registerWorldTools(server: McpServer, bridge: FoundryBridge) {
         .optional()
         .describe("Optional event type prefix filters, e.g. ['scene', 'transit', 'combat', 'item', 'currency', 'rolltable', 'marker']"),
       limit: z.number().int().min(1).max(2000).optional().describe("Max events to return (default 200, max 2000)"),
-      includeSummary: z.boolean().optional().describe("Include rolled-up timeline summary of scenes visited, transits, combats, item/currency changes, and RollTables (default true)"),
+      view: z
+        .enum(["both", "summary", "events"])
+        .optional()
+        .describe("Payload view for operation='get': 'summary' (compact rolled-up timeline + otherEventCounts, omits duplicate raw events), 'events' (raw events only), or 'both' (default)"),
+      includeSummary: z.boolean().optional().describe("Include rolled-up timeline summary when view='both' (default true)"),
       label: z.string().optional().describe("Bookmark title for operation='mark' (e.g., 'Session 5 End')"),
       notes: z.string().optional().describe("Optional notes attached to the bookmark (operation='mark')"),
       beforeIso: z.string().optional().describe("Prune only events older than this ISO timestamp (operation='clear')"),
       confirm: z.string().optional().describe("Required safety string 'CLEAR_LOG' when clearing the entire log without beforeIso")
     },
     async (params) => jsonResult(await bridge.request("world.session_log", params))
+  );
+
+  server.tool(
+    "foundry_batch",
+    "Execute up to 50 Foundry bridge actions in a single round-trip (eliminates sequential multi-turn overhead). Each call uses the bridge action name (e.g., 'actors.get', 'journals.get', 'journals.upsert_page', 'regions.link_scenes', 'tokens.update').",
+    {
+      calls: z
+        .array(
+          z.object({
+            action: z.string().describe("Bridge action name (e.g., 'actors.get', 'journals.get', 'scenes.update', 'tokens.move')"),
+            params: z.record(z.unknown()).optional().describe("Action parameters")
+          })
+        )
+        .min(1)
+        .max(50),
+      stopOnError: z.boolean().optional().describe("Abort remaining calls on first error (default false)")
+    },
+    async (params) => jsonResult(await bridge.request("batch.execute", params))
   );
 }

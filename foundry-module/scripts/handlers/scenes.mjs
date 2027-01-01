@@ -34,39 +34,63 @@ function attachInitialLevels(scene, docClass, doc) {
 }
 
 export const sceneHandlers = {
-  "scenes.list": async ({ folderPath } = {}) => {
+  "scenes.list": async ({ folderPath, query, limit, compact = false } = {}) => {
     let scenes = game.scenes.contents;
     if (folderPath) {
       const q = folderPath.toLowerCase();
       scenes = scenes.filter((s) => getFolderPath(s.folder).toLowerCase().includes(q));
     }
-    return scenes.map((s) => ({
-      id: s.id,
-      name: s.name,
-      active: s.active,
-      navigation: s.navigation,
-      width: s.width,
-      height: s.height,
-      gridSize: s.grid?.size ?? null,
-      background: getSceneBackground(s),
-      folder: s.folder ? getFolderPath(s.folder) : null,
-      folderId: s.folder?.id ?? null,
-      tokenCount: s.tokens.size,
-      noteCount: s.notes.size,
-      wallCount: s.walls.size,
-      lightCount: s.lights.size,
-      soundCount: s.sounds?.size ?? 0,
-      weather: s.weather || "",
-      playlist: s.playlist?.id ?? (typeof s.playlist === "string" ? s.playlist : null),
-      playlistSound: s.playlistSound?.id ?? (typeof s.playlistSound === "string" ? s.playlistSound : null),
-      journal: s.journal?.id ?? (typeof s.journal === "string" ? s.journal : null),
-      journalEntryPage: s.journalEntryPage ?? null
-    }));
+    if (query) {
+      const q = String(query).toLowerCase();
+      scenes = scenes.filter((s) => String(s.name ?? "").toLowerCase().includes(q));
+    }
+    if (limit !== undefined && limit !== null) {
+      scenes = scenes.slice(0, Math.min(Math.max(Number(limit) || 100, 1), 500));
+    }
+    return scenes.map((s) => {
+      const base = {
+        id: s.id,
+        name: s.name,
+        active: s.active,
+        navigation: s.navigation,
+        width: s.width,
+        height: s.height,
+        gridSize: s.grid?.size ?? null,
+        background: getSceneBackground(s),
+        folder: s.folder ? getFolderPath(s.folder) : null,
+        folderId: s.folder?.id ?? null,
+        tokenCount: s.tokens.size,
+        noteCount: s.notes.size,
+        wallCount: s.walls.size,
+        lightCount: s.lights.size,
+        soundCount: s.sounds?.size ?? 0
+      };
+      const weather = s.weather || "";
+      const playlist = s.playlist?.id ?? (typeof s.playlist === "string" ? s.playlist : null);
+      const playlistSound = s.playlistSound?.id ?? (typeof s.playlistSound === "string" ? s.playlistSound : null);
+      const journal = s.journal?.id ?? (typeof s.journal === "string" ? s.journal : null);
+      const journalEntryPage = s.journalEntryPage ?? null;
+      if (compact) {
+        if (weather) base.weather = weather;
+        if (playlist) base.playlist = playlist;
+        if (playlistSound) base.playlistSound = playlistSound;
+        if (journal) base.journal = journal;
+        if (journalEntryPage) base.journalEntryPage = journalEntryPage;
+        return base;
+      }
+      return { ...base, weather, playlist, playlistSound, journal, journalEntryPage };
+    });
   },
 
-  "scenes.get": async ({ sceneId } = {}) => {
+  "scenes.get": async ({ sceneId, view = "full", include } = {}) => {
     const s = resolveScene(sceneId);
     const rect = getSceneImageRect(s);
+    const includeSet = Array.isArray(include)
+      ? new Set(include.map((x) => String(x).toLowerCase()))
+      : null;
+    const isSummary = view === "summary";
+    const want = (section) => (includeSet ? includeSet.has(section) : !isSummary);
+
     return {
       id: s.id,
       uuid: s.uuid,
@@ -86,7 +110,7 @@ export const sceneHandlers = {
       padding: s.padding,
       imageRect: rect,
       grid: foundry.utils.deepClone(s.grid ?? {}),
-      environment: s.environment ? foundry.utils.deepClone(s.environment) : undefined,
+      ...(want("environment") ? { environment: s.environment ? foundry.utils.deepClone(s.environment) : undefined } : {}),
       weather: s.weather || "",
       playlist: s.playlist?.id ?? (typeof s.playlist === "string" ? s.playlist : null),
       playlistSound: s.playlistSound?.id ?? (typeof s.playlistSound === "string" ? s.playlistSound : null),
@@ -101,41 +125,55 @@ export const sceneHandlers = {
       },
       spaceVision: s.flags?.[MODULE_ID]?.spaceVision ? foundry.utils.deepClone(s.flags[MODULE_ID].spaceVision) : null,
       folder: s.folder ? getFolderPath(s.folder) : null,
-      tokens: s.tokens.map((t) => ({
-        id: t.id,
-        name: t.name,
-        actorId: t.actorId,
-        x: t.x,
-        y: t.y,
-        width: t.width,
-        height: t.height,
-        hidden: t.hidden,
-        level: t.level ?? null
-      })),
-      notes: s.notes.map((n) => ({
-        id: n.id,
-        text: n.text || n.label || "",
-        entryId: n.entryId,
-        pageId: n.pageId,
-        x: n.x,
-        y: n.y,
-        global: n.global
-      })),
+      tokenCount: s.tokens.size,
+      noteCount: s.notes.size,
       wallCount: s.walls.size,
       lightCount: s.lights.size,
       soundCount: s.sounds?.size ?? 0,
-      sounds: (s.sounds?.contents ?? []).map((snd) => ({
-        id: snd.id,
-        path: snd.path,
-        x: snd.x,
-        y: snd.y,
-        radius: snd.radius,
-        volume: snd.volume,
-        walls: snd.walls,
-        easing: snd.easing,
-        repeat: snd.repeat,
-        hidden: snd.hidden
-      }))
+      ...(want("tokens")
+        ? {
+            tokens: s.tokens.map((t) => ({
+              id: t.id,
+              name: t.name,
+              actorId: t.actorId,
+              x: t.x,
+              y: t.y,
+              width: t.width,
+              height: t.height,
+              hidden: t.hidden,
+              level: t.level ?? null
+            }))
+          }
+        : {}),
+      ...(want("notes")
+        ? {
+            notes: s.notes.map((n) => ({
+              id: n.id,
+              text: n.text || n.label || "",
+              entryId: n.entryId,
+              pageId: n.pageId,
+              x: n.x,
+              y: n.y,
+              global: n.global
+            }))
+          }
+        : {}),
+      ...(want("sounds")
+        ? {
+            sounds: (s.sounds?.contents ?? []).map((snd) => ({
+              id: snd.id,
+              path: snd.path,
+              x: snd.x,
+              y: snd.y,
+              radius: snd.radius,
+              volume: snd.volume,
+              walls: snd.walls,
+              easing: snd.easing,
+              repeat: snd.repeat,
+              hidden: snd.hidden
+            }))
+          }
+        : {})
     };
   },
 
@@ -432,14 +470,20 @@ export const sceneHandlers = {
     wallId,
     doorState,
     ids,
+    filter = "all",
     returnIds = false
   } = {}) => {
     const scene = resolveScene(sceneId);
     switch (operation) {
-      case "list":
-        return {
+      case "list": {
+        const f = String(filter || "all").toLowerCase();
+        const out = {
           sceneId: scene.id,
-          walls: scene.walls.map((w) => ({
+          wallCount: scene.walls.size,
+          lightCount: scene.lights.size
+        };
+        if (f === "all" || f === "walls" || f === "doors") {
+          const wallArr = scene.walls.map((w) => ({
             id: w.id,
             c: w.c,
             door: w.door,
@@ -447,8 +491,11 @@ export const sceneHandlers = {
             move: w.move,
             sight: w.sight,
             light: w.light
-          })),
-          lights: scene.lights.map((l) => ({
+          }));
+          out.walls = f === "doors" ? wallArr.filter((w) => (w.door ?? 0) > 0) : wallArr;
+        }
+        if (f === "all" || f === "lights") {
+          out.lights = scene.lights.map((l) => ({
             id: l.id,
             x: l.x,
             y: l.y,
@@ -458,8 +505,57 @@ export const sceneHandlers = {
             alpha: l.config?.alpha,
             attenuation: l.config?.attenuation,
             luminosity: l.config?.luminosity
-          }))
+          }));
+        }
+        return out;
+      }
+      case "addWallsAndLights": {
+        const wallDocs = expandWallInputs({
+          walls,
+          polylines,
+          defaultCoordMode: coordMode,
+          resolvePoint: (pt) => resolveSceneCoordinates(scene, pt)
+        }).map((d) => attachInitialLevels(scene, globalThis.CONFIG?.Wall?.documentClass, d));
+        const lightDocs = (lights ?? []).map((l) => {
+          const expanded = expandLightPreset(l);
+          const pos = resolveSceneCoordinates(scene, {
+            x: expanded.x,
+            y: expanded.y,
+            coordMode: expanded.coordMode ?? coordMode
+          });
+          return attachInitialLevels(scene, globalThis.CONFIG?.AmbientLight?.documentClass, {
+            x: pos.x,
+            y: pos.y,
+            hidden: Boolean(expanded.hidden),
+            config: {
+              bright: expanded.bright ?? 20,
+              dim: expanded.dim ?? 40,
+              color: expanded.color ?? "#ffffff",
+              alpha: expanded.alpha ?? 0.25,
+              angle: expanded.angle ?? 360,
+              attenuation: expanded.attenuation ?? 0.5,
+              luminosity: expanded.luminosity ?? 0.5,
+              animation: expanded.animation ?? { type: null, speed: 5, intensity: 5 }
+            }
+          });
+        });
+        const [createdWalls, createdLights] = await Promise.all([
+          wallDocs.length > 0 ? scene.createEmbeddedDocuments("Wall", wallDocs) : [],
+          lightDocs.length > 0 ? scene.createEmbeddedDocuments("AmbientLight", lightDocs) : []
+        ]);
+        const doorIds = createdWalls.filter((c) => (c.door ?? 0) > 0).map((c) => c.id);
+        return {
+          wallsCount: createdWalls.length,
+          lightsCount: createdLights.length,
+          ...(doorIds.length > 0 ? { doorIds } : {}),
+          ...(returnIds
+            ? {
+                createdWallIds: createdWalls.map((c) => c.id),
+                createdLightIds: createdLights.map((c) => c.id)
+              }
+            : {})
         };
+      }
       case "addWalls": {
         const docs = expandWallInputs({
           walls,

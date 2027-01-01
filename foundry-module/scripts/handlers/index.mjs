@@ -49,6 +49,35 @@ export function listRegisteredActions() {
 }
 
 export async function handleAction(action, params) {
+  if (action === "batch.execute") {
+    const calls = Array.isArray(params?.calls) ? params.calls : [];
+    if (calls.length === 0) throw new Error("calls array is required for batch.execute.");
+    if (calls.length > 50) throw new Error("batch.execute supports at most 50 calls per request.");
+    const stopOnError = Boolean(params?.stopOnError);
+    const results = [];
+    let okCount = 0;
+    let errorCount = 0;
+    for (let i = 0; i < calls.length; i++) {
+      const call = calls[i];
+      const subAction = String(call?.action ?? "");
+      if (!subAction || subAction === "batch.execute") {
+        errorCount++;
+        results.push({ index: i, action: subAction, ok: false, error: "Invalid or recursive batch action." });
+        if (stopOnError) break;
+        continue;
+      }
+      try {
+        const res = await handleAction(subAction, call?.params ?? {});
+        okCount++;
+        results.push({ index: i, action: subAction, ok: true, result: res });
+      } catch (err) {
+        errorCount++;
+        results.push({ index: i, action: subAction, ok: false, error: err?.message ?? String(err) });
+        if (stopOnError) break;
+      }
+    }
+    return { count: results.length, okCount, errorCount, results };
+  }
   const handler = HANDLERS.get(action);
   if (!handler) {
     throw new Error(`Unknown action "${action}". Registered actions: ${listRegisteredActions().join(", ")}`);

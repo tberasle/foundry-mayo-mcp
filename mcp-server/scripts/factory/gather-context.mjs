@@ -12,8 +12,151 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { findRepoRoot } from "./lib/catalogs.mjs";
 import { readJsonFile } from "./lib/manifest.mjs";
+import { batchSearchCompendium } from "../query-compendium.mjs";
 
 const MAX_BRIEF_CHARS = 45000;
+
+const PER_STAR_BRIEF_HEADINGS = [
+  /star\s+roster/i,
+  /system\s+spec/i,
+  /custom\s+named\s+npcs/i,
+  /compendium\s+reuses/i,
+  /loot\s+caches/i,
+  /s\.?a\.?v\.?e\.?\s+encounter/i
+];
+
+function extractStarTerms(star) {
+  const terms = new Set();
+  if (!star) return terms;
+  const id = String(star.id ?? "").trim().toLowerCase();
+  if (id.length >= 3) terms.add(id);
+  const name = cleanName(star.name ?? "").toLowerCase();
+  if (name.length >= 3) terms.add(name);
+  for (const part of name.split(/[\/()—–-]+/)) {
+    const t = part.trim();
+    if (t.length >= 3 && !["star", "system", "station", "sector", "orbit", "belt", "maw"].includes(t)) {
+      terms.add(t);
+    }
+  }
+  return terms;
+}
+
+/**
+ * Conservatively filters multi-star tables/lists in handoff-brief.md to the target star + 1-hop neighbors.
+ * Always keeps all sector-level sections (Header, Notes, Border Gates, Faction Fronts, Rumors) intact,
+ * and keeps any row/item that does not clearly belong exclusively to another star.
+ */
+export function filterHandoffBriefForStar(briefText, targetStar, allStars = [], connections = []) {
+  if (!briefText || !targetStar || briefText.length < 2500) {
+    return { text: briefText, filtered: false, omittedCount: 0, omittedSections: [] };
+  }
+
+  const keepStarIds = new Set([String(targetStar.id ?? "").toLowerCase()]);
+  for (const c of connections ?? []) {
+    if (c?.otherKind === "star" && c?.otherId) keepStarIds.add(String(c.otherId).toLowerCase());
+  }
+
+  const keepTerms = new Set([...extractStarTerms(targetStar)]);
+  const otherTerms = new Set();
+  for (const st of allStars ?? []) {
+    const stId = String(st?.id ?? "").toLowerCase();
+    const terms = extractStarTerms(st);
+    if (keepStarIds.has(stId)) {
+      for (const t of terms) keepTerms.add(t);
+    } else {
+      for (const t of terms) otherTerms.add(t);
+    }
+  }
+  // Remove any term shared between keep and other so we never falsely exclude
+  for (const t of keepTerms) otherTerms.delete(t);
+
+  const matchesAny = (text, set) => {
+    const low = String(text ?? "").toLowerCase();
+    for (const term of set) {
+      if (low.includes(term)) return true;
+    }
+    return false;
+  };
+
+  const lines = String(briefText).split(/\r?\n/);
+  const out = [];
+  let inPerStarSection = false;
+  let currentHeading = "";
+  let omittedCount = 0;
+  const omittedSections = new Set();
+
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    const hMatch = /^##\s+(.+)$/.exec(line);
+    if (hMatch) {
+      currentHeading = hMatch[1].trim();
+      inPerStarSection = PER_STAR_BRIEF_HEADINGS.some((rx) => rx.test(currentHeading));
+      out.push(line);
+      i++;
+      continue;
+    }
+
+    if (!inPerStarSection) {
+      out.push(line);
+      i++;
+      continue;
+    }
+
+    // Markdown table rows (preserve header + separator rows)
+    if (line.trim().startsWith("|")) {
+      const isSep = /^\|[\s:|-]+\|$/.test(line.trim());
+      const prevIsHeading = out.length > 0 && /^##\s+/.test(out[out.length - 1]);
+      const nextIsSep = i + 1 < lines.length && /^\|[\s:|-]+\|$/.test(lines[i + 1].trim());
+      if (isSep || prevIsHeading || nextIsSep) {
+        out.push(line);
+        i++;
+        continue;
+      }
+      if (matchesAny(line, keepTerms) || !matchesAny(line, otherTerms)) {
+        out.push(line);
+      } else {
+        omittedCount++;
+        omittedSections.add(currentHeading);
+      }
+      i++;
+      continue;
+    }
+
+    // Top-level bullet block (with indented continuation lines)
+    if (/^-\s+/.test(line)) {
+      const block = [line];
+      let j = i + 1;
+      while (j < lines.length && (/^\s{2,}/.test(lines[j]) || (lines[j].trim() === "" && j + 1 < lines.length && /^\s{2,}/.test(lines[j + 1])))) {
+        block.push(lines[j]);
+        j++;
+      }
+      const blockText = block.join("\n");
+      if (matchesAny(blockText, keepTerms) || !matchesAny(blockText, otherTerms)) {
+        out.push(...block);
+      } else {
+        omittedCount++;
+        omittedSections.add(currentHeading);
+      }
+      i = j;
+      continue;
+    }
+
+    out.push(line);
+    i++;
+  }
+
+  if (omittedCount === 0) {
+    return { text: briefText, filtered: false, omittedCount: 0, omittedSections: [] };
+  }
+  const footer = `\n\n> *[Filtered to target star + 1-hop neighbors: omitted ${omittedCount} unrelated-star item(s) across ${[...omittedSections].join(", ")}. Pass \`--full-brief\` to inspect all stars.]*`;
+  return {
+    text: out.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd() + footer,
+    filtered: true,
+    omittedCount,
+    omittedSections: [...omittedSections]
+  };
+}
 
 function cleanName(name) {
   return String(name ?? "").replace(/\s+/g, " ").trim();
@@ -92,7 +235,7 @@ function listSectors(sectorsRoot) {
   });
 }
 
-function readSectorContext(sectorsRoot, sectorSlug, starQuery, { includeBrief = true, includeAtlas = false } = {}) {
+function readSectorContext(sectorsRoot, sectorSlug, starQuery, { includeBrief = true, fullBrief = false, includeAtlas = false } = {}) {
   const secPath = path.join(sectorsRoot, sectorSlug, "sector.json");
   if (!fs.existsSync(secPath)) {
     return { error: `Sector "${sectorSlug}" not found at ${secPath}` };
@@ -175,10 +318,22 @@ function readSectorContext(sectorsRoot, sectorSlug, starQuery, { includeBrief = 
   }
 
   if (includeBrief && hasHandoffBrief) {
-    const briefText = fs.readFileSync(handoffBriefPath, "utf8");
+    const rawBrief = fs.readFileSync(handoffBriefPath, "utf8");
+    const filtered =
+      target && !fullBrief
+        ? filterHandoffBriefForStar(rawBrief, target, s.stars ?? [], out.connections ?? [])
+        : { text: rawBrief, filtered: false, omittedCount: 0, omittedSections: [] };
+    const briefText = filtered.text;
     out.handoffBrief = briefText.length <= MAX_BRIEF_CHARS
       ? briefText
       : `${briefText.slice(0, MAX_BRIEF_CHARS)}\n\n[TRUNCATED at ${MAX_BRIEF_CHARS} chars; read full file at campaign-notes/sectors/${sectorSlug}/handoff-brief.md]`;
+    if (filtered.filtered) {
+      out.handoffBriefFilter = {
+        mode: "star-and-1hop",
+        omittedCount: filtered.omittedCount,
+        omittedSections: filtered.omittedSections
+      };
+    }
   }
 
   if (hasSectorSpec) {
@@ -291,7 +446,11 @@ export function gatherContext({
   graphQuery = null,
   depth = 2,
   includeCompendiumSummary = false,
+  compendiumQueries = null,
+  crMax = undefined,
+  limitPerQuery = 10,
   includeBrief = true,
+  fullBrief = false,
   includeAtlas = false
 } = {}) {
   const sectorsRoot = path.join(repoRoot, "campaign-notes", "sectors");
@@ -300,7 +459,7 @@ export function gatherContext({
 
   const result = {};
   if (sectorSlug) {
-    result.sector = readSectorContext(sectorsRoot, sectorSlug, starQuery, { includeBrief, includeAtlas });
+    result.sector = readSectorContext(sectorsRoot, sectorSlug, starQuery, { includeBrief, fullBrief, includeAtlas });
   } else {
     result.sectors = listSectors(sectorsRoot);
   }
@@ -314,6 +473,17 @@ export function gatherContext({
     result.compendiumSummary = readCompendiumSummary(indexPath);
   }
 
+  if (compendiumQueries && fs.existsSync(indexPath)) {
+    const cache = readJsonFile(indexPath);
+    const hits = batchSearchCompendium(cache, compendiumQueries, {
+      ...(crMax !== undefined ? { "cr-max": crMax } : {}),
+      "limit-per-query": limitPerQuery
+    });
+    result.compendiumHits = hits.map((h) =>
+      [h.uuid, h.name, h.type ?? "", h.cr ?? "", h.folder ?? ""].join("\t")
+    );
+  }
+
   return result;
 }
 
@@ -325,7 +495,11 @@ function parseArgs(argv) {
     graphQuery: null,
     depth: 2,
     includeCompendiumSummary: false,
+    compendiumQueries: null,
+    crMax: undefined,
+    limitPerQuery: 10,
     includeBrief: true,
+    fullBrief: false,
     includeAtlas: false
   };
   for (let i = 0; i < args.length; i++) {
@@ -335,7 +509,11 @@ function parseArgs(argv) {
     else if (a === "--graph") opts.graphQuery = args[++i];
     else if (a === "--depth") opts.depth = Number(args[++i]);
     else if (a === "--compendium-summary") opts.includeCompendiumSummary = true;
+    else if (a === "--compendium-queries") opts.compendiumQueries = args[++i];
+    else if (a === "--cr-max") opts.crMax = Number(args[++i]);
+    else if (a === "--limit-per-query") opts.limitPerQuery = Number(args[++i]);
     else if (a === "--no-brief") opts.includeBrief = false;
+    else if (a === "--full-brief") opts.fullBrief = true;
     else if (a === "--include-atlas") opts.includeAtlas = true;
   }
   return opts;

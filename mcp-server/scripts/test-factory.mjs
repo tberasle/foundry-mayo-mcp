@@ -11,10 +11,10 @@ import { validateBlueprint, validateFragment, normalizeBlueprint, fillDarkPocket
 import { snapWallsToInk } from "./factory/lib/snap-walls.mjs";
 import { snapRegionsToBodies } from "./factory/lib/snap-regions.mjs";
 import { assembleBlueprint } from "./factory/assemble-spec.mjs";
-import { gatherContext } from "./factory/gather-context.mjs";
+import { gatherContext, filterHandoffBriefForStar } from "./factory/gather-context.mjs";
 import { auditWorld } from "./factory/audit-world.mjs";
-import { auditSector, formatSectorAuditMarkdown } from "./factory/audit-sector.mjs";
-import { applySectorPostProcess, linkFirstTextMatch } from "./factory/apply-sector-postprocess.mjs";
+import { auditSector, formatSectorAuditMarkdown, formatSectorAuditSummary, querySectorAudit } from "./factory/audit-sector.mjs";
+import { applySectorPostProcess, linkFirstTextMatch, replaceTextInHtml, parsePagesFromMarkdown } from "./factory/apply-sector-postprocess.mjs";
 import { upsertCompendiumCacheEntries, searchCompendiumEntries, batchSearchCompendium } from "./query-compendium.mjs";
 import { upsertCampaignGraph } from "./factory/lib/graph.mjs";
 import { applySessionUpdates } from "./factory/apply-session-updates.mjs";
@@ -5653,4 +5653,227 @@ test("59. query-graph.mjs and query-sector.mjs support --repo-root validate (pas
     () => execFileSync(process.execPath, [sectorScript, "--repo-root", repoRoot, "validate"], { stdio: "pipe" }),
     (err) => err.status === 1
   );
+});
+
+test("60. Token-efficiency factory upgrades: replaceTextInHtml, parsePagesFromMarkdown, autoFixIdLeaks, journalTextPatches, filterHandoffBriefForStar, audit --query, and validate --dir", async () => {
+  // 1. HTML-safe replaceTextInHtml preserves tags, <code>, and @UUID links
+  const rawHtml = '<p>Travel to vulcanis-s2 or <code>vulcanis-s2</code> via @UUID[Scene.vulcanis-s2]{vulcanis-s2} today.</p>';
+  const patched = replaceTextInHtml(rawHtml, /\bvulcanis-s2\b/gi, "Saktor");
+  assert.equal(patched.changed, true);
+  assert.equal(patched.count, 1);
+  assert.equal(patched.html, '<p>Travel to Saktor or <code>vulcanis-s2</code> via @UUID[Scene.vulcanis-s2]{vulcanis-s2} today.</p>');
+
+  // 2. parsePagesFromMarkdown splits by ## headings
+  const mdPages = parsePagesFromMarkdown("# Title\n\n> Note\n\n## Page One\nBody 1\n\n---\n\n## Page Two\nBody 2\n");
+  assert.equal(mdPages.length, 2);
+  assert.equal(mdPages[0].name, "Page One");
+  assert.equal(mdPages[0].content, "Body 1");
+  assert.equal(mdPages[1].name, "Page Two");
+  assert.equal(mdPages[1].content, "Body 2");
+
+  // 3. filterHandoffBriefForStar keeps sector header + target + 1-hop neighbors and omits distant stars
+  const bigBrief = [
+    "# HANDOFF BRIEF",
+    "- **Sector:** Demo Sector",
+    "Global rules and lore. ".repeat(120),
+    "## Faction Fronts",
+    "- **Lakshay Fleet:** Keeps moving.",
+    "## Star Roster",
+    "| Name | Hook |",
+    "| :--- | :--- |",
+    "| **Alpha** (`alpha-1`) | Target star hook. |",
+    "| **Beta** (`beta-2`) | Direct neighbor hook. |",
+    "| **Gamma** (`gamma-3`) | Distant unrelated star. |",
+    "## S.A.V.E. Encounter Prep",
+    "- **Alpha Dock:** Target encounter.\n  - **Stakes:** High.",
+    "- **Gamma Ruins:** Distant encounter.\n  - **Stakes:** Unrelated."
+  ].join("\n");
+  const filtered = filterHandoffBriefForStar(
+    bigBrief,
+    { id: "alpha-1", name: "Alpha" },
+    [
+      { id: "alpha-1", name: "Alpha" },
+      { id: "beta-2", name: "Beta" },
+      { id: "gamma-3", name: "Gamma" }
+    ],
+    [{ otherKind: "star", otherId: "beta-2" }]
+  );
+  assert.equal(filtered.filtered, true);
+  assert.equal(filtered.omittedCount, 2);
+  assert.match(filtered.text, /Lakshay Fleet/);
+  assert.match(filtered.text, /Alpha Dock/);
+  assert.match(filtered.text, /Beta/);
+  assert.doesNotMatch(filtered.text, /Gamma Ruins/);
+
+  // 4. applySectorPostProcess: pagesFromMarkdown + journalTextPatches + autoFixIdLeaks + single batched upsert
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "fmayo-tokeff-"));
+  try {
+    const secDir = path.join(tmpDir, "campaign-notes", "sectors", "demo-sec");
+    fs.mkdirSync(secDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(secDir, "sector.json"),
+      JSON.stringify({
+        sectorCode: "S91",
+        sectorName: "Demo Sector",
+        slug: "demo-sec",
+        stars: [{ id: "maw-1", name: "Maw One", x: 0.5, y: 0.5, tier: "maw", maw: true }],
+        borderGates: [],
+        lanes: [],
+        foundry: { folderPath: "Generated Systems/Demo Sector" }
+      }),
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(secDir, "quest-compendium.md"),
+      "# Demo Sector — GM Quest & Arc Compendium\n\n## Sector Quest Matrix\nOverview table.\n\n## Arc 1\nDetails.\n",
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(secDir, "post-process-audit.json"),
+      JSON.stringify({
+        ok: false,
+        sectorSlug: "demo-sec",
+        sectorCode: "S91",
+        sectorName: "Demo Sector",
+        mode: "live",
+        systems: [],
+        unbuiltStars: [],
+        starSyncIssues: [],
+        idLeakIssues: [
+          { scope: "live", leakedId: "vulcanis-s2", canonicalName: "Saktor", source: "Atlas", journalId: "jAtlas", location: "Overview" }
+        ],
+        duplicateActors: [],
+        missingCrossLinks: [],
+        spoilerLeaks: [],
+        graphSyncIssues: [],
+        brokenUuids: [],
+        brokenRegions: [],
+        traversalIssues: [],
+        hygieneIssues: [],
+        corpus: { systems: [], graphSubgraph: { nodes: [], edges: [] } }
+      }),
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(secDir, "post-process-live-journals.json"),
+      JSON.stringify({
+        journals: {
+          jAtlas: {
+            id: "jAtlas",
+            name: "Atlas",
+            pages: [{ id: "p1", name: "Overview", type: "text", content: "<p>Route to vulcanis-s2 is open.</p>" }]
+          }
+        }
+      }),
+      "utf8"
+    );
+
+    // Test querySectorAudit slicer
+    const qLeaks = querySectorAudit(secDir, "leaks");
+    assert.equal(qLeaks.length, 1);
+    const qJ = querySectorAudit(secDir, "journal:jAtlas:Overview");
+    assert.equal(qJ.pages.length, 1);
+    const summaryObj = formatSectorAuditSummary(readJsonFile(path.join(secDir, "post-process-audit.json")));
+    assert.equal(summaryObj.ok, false);
+    assert.ok(summaryObj.issues.includes("liveIdLeaks=1"));
+
+    const upserts = [];
+    const mockClient = {
+      request: async (action, params) => {
+        if (action === "journals.list") return [];
+        if (action === "journals.create") return { id: "jQuest1" };
+        if (action === "journals.upsert_page") {
+          upserts.push(params);
+          return { ok: true };
+        }
+        return {};
+      }
+    };
+
+    const ppRes = await applySectorPostProcess(
+      {
+        sectorSlug: "demo-sec",
+        questCompendium: {
+          pagesFromMarkdown: "campaign-notes/sectors/demo-sec/quest-compendium.md"
+        },
+        journalTextPatches: [
+          {
+            journalId: "jAtlas",
+            pageName: "Overview",
+            append: "Quest log: @UUID[{{QUEST_COMPENDIUM_UUID}}]{Quest Compendium}"
+          }
+        ],
+        autoFixIdLeaks: { enabled: true }
+      },
+      mockClient,
+      { repoRoot: tmpDir, dryRun: false }
+    );
+    assert.equal(ppRes.summary.questCompendium.pagesCount, 2);
+    assert.equal(ppRes.summary.idLeaksFixedCount, 1);
+    assert.equal(ppRes.summary.journalTextPatchedPages, 1);
+    // Both journalTextPatches AND autoFixIdLeaks batched into ONE upsert for jAtlas::Overview!
+    assert.equal(upserts.length, 1);
+    assert.match(upserts[0].contentHtml, /Route to Saktor is open/);
+    assert.match(upserts[0].contentHtml, /@UUID\[JournalEntry\.jQuest1\]/);
+
+    // 5. applySessionUpdates supports journalPages[].patches and append
+    const sessUpserts = [];
+    const sessClient = {
+      request: async (action, params) => {
+        if (action === "journals.get") {
+          return {
+            id: "jAtlas",
+            name: "Atlas",
+            pages: [{ id: "p1", name: "Factions", type: "text", content: "<p>Clock: 1/4</p>" }]
+          };
+        }
+        if (action === "journals.upsert_page") {
+          sessUpserts.push(params);
+          return { ok: true };
+        }
+        return {};
+      }
+    };
+    await applySessionUpdates(
+      {
+        markSession: false,
+        journalPages: [
+          {
+            journalId: "jAtlas",
+            pageName: "Factions",
+            patches: [{ find: "Clock: 1/4", replace: "Clock: 2/4" }],
+            append: "Session 6 note."
+          }
+        ]
+      },
+      sessClient,
+      { repoRoot: tmpDir, dryRun: false }
+    );
+    assert.equal(sessUpserts.length, 1);
+    assert.match(sessUpserts[0].contentHtml, /Clock: 2\/4/);
+    assert.match(sessUpserts[0].contentHtml, /Session 6 note\./);
+
+    // 6. validate-blueprint.mjs --dir validates mixed fragment folders in ONE call
+    const partsDir = path.join(tmpDir, "parts");
+    fs.mkdirSync(path.join(partsDir, "loot"), { recursive: true });
+    fs.mkdirSync(path.join(partsDir, "rollTables"), { recursive: true });
+    fs.writeFileSync(
+      path.join(partsDir, "loot", "chip.json"),
+      JSON.stringify({ key: "chip", name: "Data Chip", mode: "upsert", type: "loot", description: "Encoded chip." }),
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(partsDir, "rollTables", "rumors.json"),
+      JSON.stringify({ key: "rumors", name: "Rumors", formula: "1d2", results: [{ name: "R1", text: "One" }, { name: "R2", text: "Two" }] }),
+      "utf8"
+    );
+    const valScript = path.join(REPO_ROOT, "mcp-server/scripts/factory/validate-blueprint.mjs");
+    const valOut = execFileSync(process.execPath, [valScript, "--dir", partsDir, "--json"], { encoding: "utf8" });
+    const valJson = JSON.parse(valOut);
+    assert.equal(valJson.ok, true);
+    assert.equal(valJson.valid, 2);
+    assert.equal(valJson.total, 2);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

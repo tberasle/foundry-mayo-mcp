@@ -229,7 +229,7 @@ export async function auditWorld(client, opts = {}) {
   await runWithConcurrency(journals, concurrency, async (jSummary) => {
     let full;
     try {
-      full = await client.request("journals.get", { journalId: jSummary.id });
+      full = await client.request("journals.get", { journalId: jSummary.id, contentMode: "html" });
     } catch {
       return;
     }

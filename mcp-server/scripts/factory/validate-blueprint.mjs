@@ -167,10 +167,42 @@ const FRAGMENT_TEMPLATES = {
 };
 FRAGMENT_TEMPLATES.scene = FRAGMENT_TEMPLATES["tactical-scene"];
 
+const DIR_TO_FRAGMENT_KIND = {
+  scenes: "scene",
+  actors: "actor",
+  loot: "loot",
+  journals: "journal",
+  rolltables: "rollTable"
+};
+
+function inferFragmentKind(filePath, explicitFragment) {
+  if (explicitFragment) return explicitFragment;
+  const parent = path.basename(path.dirname(filePath)).toLowerCase();
+  return DIR_TO_FRAGMENT_KIND[parent] ?? null;
+}
+
+function collectFilesFromDir(dirPath) {
+  const absDir = path.resolve(dirPath);
+  if (!fs.existsSync(absDir)) {
+    throw new Error(`Directory not found: "${absDir}"`);
+  }
+  const out = [];
+  const walk = (d) => {
+    for (const ent of fs.readdirSync(d, { withFileTypes: true })) {
+      const full = path.join(d, ent.name);
+      if (ent.isDirectory()) walk(full);
+      else if (ent.name.toLowerCase().endsWith(".json")) out.push(full);
+    }
+  };
+  walk(absDir);
+  return out.sort();
+}
+
 function parseArgs(argv) {
   const args = argv.slice(2);
   const opts = {
-    specPath: null,
+    specPaths: [],
+    dir: null,
     fragment: null,
     template: null,
     skipFiles: false,
@@ -186,7 +218,8 @@ function parseArgs(argv) {
     else if (a === "--json") opts.json = true;
     else if (a === "--fragment") opts.fragment = args[++i];
     else if (a === "--template") opts.template = args[++i];
-    else if (!a.startsWith("-") && !opts.specPath) opts.specPath = a;
+    else if (a === "--dir") opts.dir = args[++i];
+    else if (!a.startsWith("-")) opts.specPaths.push(a);
   }
   return opts;
 }
@@ -205,56 +238,120 @@ if (opts.template) {
   console.log(JSON.stringify(tpl, null, 2));
   process.exit(0);
 }
-if (!opts.specPath) {
-  console.error("Usage: node mcp-server/scripts/factory/validate-blueprint.mjs <specPath> [--fragment <scene|actor|loot|journal|rollTable>] [--skip-files] [--allow-custom-audio] [--strict] [--json]\n   or: node mcp-server/scripts/factory/validate-blueprint.mjs --template <space-scene|tactical-scene|scene|actor|loot|journal|rollTable|root|list>");
+
+let targetPaths = [...opts.specPaths];
+if (opts.dir) {
+  targetPaths.push(...collectFilesFromDir(opts.dir));
+}
+targetPaths = [...new Set(targetPaths.map((p) => path.resolve(p)))];
+
+if (targetPaths.length === 0) {
+  console.error(
+    "Usage: node mcp-server/scripts/factory/validate-blueprint.mjs <specPath...> [--dir <partsDir>] [--fragment <scene|actor|loot|journal|rollTable>] [--skip-files] [--allow-custom-audio] [--strict] [--json]\n   or: node mcp-server/scripts/factory/validate-blueprint.mjs --template <space-scene|tactical-scene|scene|actor|loot|journal|rollTable|root|list>"
+  );
   process.exit(1);
 }
 
-const absSpec = path.resolve(opts.specPath);
-if (!fs.existsSync(absSpec)) {
-  console.error(`Blueprint spec not found: "${absSpec}"`);
-  process.exit(1);
-}
+// Single-file mode preserves exact legacy output format
+if (targetPaths.length === 1 && !opts.dir) {
+  const absSpec = targetPaths[0];
+  if (!fs.existsSync(absSpec)) {
+    console.error(`Blueprint spec not found: "${absSpec}"`);
+    process.exit(1);
+  }
+  const raw = readJsonFile(absSpec);
+  const repoRoot = findRepoRoot(path.dirname(absSpec));
+  const res = opts.fragment
+    ? validateFragment(raw, opts.fragment, {
+        repoRoot,
+        skipFiles: opts.skipFiles,
+        allowCustomAudio: opts.allowCustomAudio,
+        strict: opts.strict
+      })
+    : validateBlueprint(raw, {
+        repoRoot,
+        skipFiles: opts.skipFiles,
+        allowCustomAudio: opts.allowCustomAudio,
+        strict: opts.strict
+      });
 
-const raw = readJsonFile(absSpec);
-const repoRoot = findRepoRoot(path.dirname(absSpec));
-const res = opts.fragment
-  ? validateFragment(raw, opts.fragment, {
-      repoRoot,
-      skipFiles: opts.skipFiles,
-      allowCustomAudio: opts.allowCustomAudio,
-      strict: opts.strict
-    })
-  : validateBlueprint(raw, {
-      repoRoot,
-      skipFiles: opts.skipFiles,
-      allowCustomAudio: opts.allowCustomAudio,
-      strict: opts.strict
-    });
-
-if (opts.json) {
-  console.log(JSON.stringify({ ok: res.ok, errors: res.errors, warnings: res.warnings, stats: res.stats }));
-} else {
-  const s = res.stats;
-  if (opts.fragment) {
-    console.log(`Fragment (${s.kind}, count=${s.count}) — ${res.ok ? "VALID" : "INVALID"}`);
+  if (opts.json) {
+    console.log(JSON.stringify({ ok: res.ok, errors: res.errors, warnings: res.warnings, stats: res.stats }));
   } else {
-    console.log(`Blueprint: ${s.slug} (${s.kind}) — ${res.ok ? "VALID" : "INVALID"}`);
-    console.log(
-      `Stats: scenes=${s.scenes}, actors=${s.actors}, loot=${s.loot}, journals=${s.journals}, rollTables=${s.rollTables}, links=${s.links}, walls=${s.walls}, lights=${s.lights}, tokens=${s.tokens}, notes=${s.notes}, sounds=${s.sounds}`
-    );
+    const s = res.stats;
+    if (opts.fragment) {
+      console.log(`Fragment (${s.kind}, count=${s.count}) — ${res.ok ? "VALID" : "INVALID"}`);
+    } else {
+      console.log(`Blueprint: ${s.slug} (${s.kind}) — ${res.ok ? "VALID" : "INVALID"}`);
+      console.log(
+        `Stats: scenes=${s.scenes}, actors=${s.actors}, loot=${s.loot}, journals=${s.journals}, rollTables=${s.rollTables}, links=${s.links}, walls=${s.walls}, lights=${s.lights}, tokens=${s.tokens}, notes=${s.notes}, sounds=${s.sounds}`
+      );
+    }
+    if (res.errors.length > 0) {
+      console.log(`\nErrors (${res.errors.length}):`);
+      for (const e of res.errors) console.log(`  [ERROR] ${e}`);
+    }
+    if (res.warnings.length > 0) {
+      console.log(`\nWarnings (${res.warnings.length}):`);
+      for (const w of res.warnings) console.log(`  [WARN]  ${w}`);
+    }
+    if (!res.ok && opts.fragment) {
+      console.log(`\nTip: run "node mcp-server/scripts/factory/validate-blueprint.mjs --template ${opts.fragment}" for the exact schema (do not read schema.mjs).`);
+    }
   }
-  if (res.errors.length > 0) {
-    console.log(`\nErrors (${res.errors.length}):`);
-    for (const e of res.errors) console.log(`  [ERROR] ${e}`);
+  process.exit(res.ok ? 0 : 1);
+}
+
+// Batch mode: validate all files in a single CLI call (eliminates N sequential worker turns)
+const results = [];
+let validCount = 0;
+for (const absSpec of targetPaths) {
+  const relLabel = path.basename(path.dirname(absSpec)) + "/" + path.basename(absSpec);
+  if (!fs.existsSync(absSpec)) {
+    results.push({ file: relLabel, ok: false, errors: [`File not found: "${absSpec}"`], warnings: [] });
+    continue;
   }
-  if (res.warnings.length > 0) {
-    console.log(`\nWarnings (${res.warnings.length}):`);
-    for (const w of res.warnings) console.log(`  [WARN]  ${w}`);
-  }
-  if (!res.ok && opts.fragment) {
-    console.log(`\nTip: run "node mcp-server/scripts/factory/validate-blueprint.mjs --template ${opts.fragment}" for the exact schema (do not read schema.mjs).`);
+  const repoRoot = findRepoRoot(path.dirname(absSpec));
+  const kind = inferFragmentKind(absSpec, opts.fragment);
+  try {
+    const raw = readJsonFile(absSpec);
+    const res = kind
+      ? validateFragment(raw, kind, {
+          repoRoot,
+          skipFiles: opts.skipFiles,
+          allowCustomAudio: opts.allowCustomAudio,
+          strict: opts.strict
+        })
+      : validateBlueprint(raw, {
+          repoRoot,
+          skipFiles: opts.skipFiles,
+          allowCustomAudio: opts.allowCustomAudio,
+          strict: opts.strict
+        });
+    if (res.ok) validCount++;
+    results.push({
+      file: relLabel,
+      kind: kind || res.stats?.kind || "blueprint",
+      ok: res.ok,
+      errors: res.errors,
+      warnings: res.warnings
+    });
+  } catch (err) {
+    results.push({ file: relLabel, kind: kind || "unknown", ok: false, errors: [err.message], warnings: [] });
   }
 }
 
-process.exit(res.ok ? 0 : 1);
+const allOk = validCount === results.length;
+if (opts.json) {
+  const failing = results.filter((r) => !r.ok || r.warnings.length > 0);
+  console.log(JSON.stringify({ ok: allOk, valid: validCount, total: results.length, issues: failing }));
+} else {
+  console.log(`Batch Validation: ${validCount}/${results.length} VALID${allOk ? "" : " — ISSUES FOUND"}`);
+  for (const r of results) {
+    if (r.ok && r.warnings.length === 0) continue;
+    console.log(`${r.ok ? "[WARN]" : "[FAIL]"} ${r.file} (${r.kind})`);
+    for (const e of r.errors) console.log(`  [ERROR] ${e}`);
+    for (const w of r.warnings) console.log(`  [WARN]  ${w}`);
+  }
+}
+process.exit(allOk ? 0 : 1);

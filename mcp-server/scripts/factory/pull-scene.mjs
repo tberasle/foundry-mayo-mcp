@@ -227,12 +227,14 @@ export async function pullSceneToFragment(client, sceneIdOrName, opts = {}) {
 
 function parseArgs(argv) {
   const args = argv.slice(2);
-  const opts = { sceneRef: null, outPath: null, mergePath: null, json: false };
+  const opts = { sceneRef: null, outPath: null, mergePath: null, json: false, pretty: false, includeFragment: false };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === "--out") opts.outPath = args[++i];
     else if (a === "--merge") opts.mergePath = args[++i];
     else if (a === "--json") opts.json = true;
+    else if (a === "--pretty") opts.pretty = true;
+    else if (a === "--include-fragment") opts.includeFragment = true;
     else if (!a.startsWith("-") && !opts.sceneRef) opts.sceneRef = a;
   }
   return opts;
@@ -242,14 +244,17 @@ const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPat
 if (isMain) {
   const opts = parseArgs(process.argv);
   if (!opts.sceneRef) {
-    console.error("Usage: node mcp-server/scripts/factory/pull-scene.mjs <sceneIdOrName> [--out <fragmentPath>] [--merge <existingFragmentPath>] [--json]");
+    console.error("Usage: node mcp-server/scripts/factory/pull-scene.mjs <sceneIdOrName> [--out <fragmentPath>] [--merge <existingFragmentPath>] [--include-fragment] [--json] [--pretty]");
     process.exit(1);
   }
   try {
     const res = await withFoundryClient((client) => pullSceneToFragment(client, opts.sceneRef, opts));
-    console.log(JSON.stringify(res, null, opts.json ? 0 : 2));
+    const out = opts.outPath && !opts.includeFragment
+      ? { ok: res.ok, sceneId: res.sceneId, sceneName: res.sceneName, counts: res.counts, outPath: res.outPath }
+      : res;
+    console.log(JSON.stringify(out, null, opts.pretty ? 2 : 0));
   } catch (err) {
-    console.error(JSON.stringify({ ok: false, error: err.message }, null, 2));
+    console.error(JSON.stringify({ ok: false, error: err.message }));
     process.exit(1);
   }
 }

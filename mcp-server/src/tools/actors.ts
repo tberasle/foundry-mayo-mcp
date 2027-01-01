@@ -139,15 +139,26 @@ export function registerActorTools(server: McpServer, bridge: FoundryBridge, def
 
   server.tool(
     "foundry_get_actor",
-    "Get details of an Actor (full document, post-session PC/ship state, or compact NPC statblock).",
+    "Get details of one or more Actors (full document, post-session PC/ship state, or compact NPC statblock).",
     {
-      actorId: z.string().describe("Actor ID or exact name"),
+      actorId: z.string().optional().describe("Actor ID or exact name"),
+      actorIds: z.array(z.string()).max(25).optional().describe("Batch read multiple Actor IDs or exact names in one call"),
       view: z
         .enum(["full", "state", "statblock"])
         .optional()
         .describe("Detail level: 'full' (default), 'state' (post-session PC/ship HP, conditions, currency, spell slots, resources, and all items with qty/uses/equipped/attuned), or 'statblock' (compact NPC combat summary)")
     },
-    async (params) => jsonResult(await bridge.request("actors.get", params))
+    async ({ actorId, actorIds, view }) => {
+      if (Array.isArray(actorIds) && actorIds.length > 0) {
+        const calls = actorIds.map((id) => ({
+          action: "actors.get",
+          params: { actorId: id, ...(view ? { view } : {}) }
+        }));
+        return jsonResult(await bridge.request("batch.execute", { calls }));
+      }
+      if (!actorId) throw new Error("actorId or actorIds is required.");
+      return jsonResult(await bridge.request("actors.get", { actorId, ...(view ? { view } : {}) }));
+    }
   );
 
   server.tool(

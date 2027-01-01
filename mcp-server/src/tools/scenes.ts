@@ -11,16 +11,24 @@ export function registerSceneTools(server: McpServer, bridge: FoundryBridge, def
     "foundry_list_scenes",
     "List scenes in Foundry VTT with dimensions, grid size, folder, and counts of tokens/notes/walls/lights.",
     {
-      folderPath: z.string().optional().describe("Filter by sidebar folder path substring")
+      folderPath: z.string().optional().describe("Filter by sidebar folder path substring"),
+      query: z.string().optional().describe("Filter by scene name substring"),
+      limit: z.number().int().min(1).max(500).optional().describe("Optional max scenes to return"),
+      compact: z.boolean().optional().describe("Omit null/empty optional scene fields like weather/playlist/journal (default true)")
     },
-    async (params) => jsonResult(await bridge.request("scenes.list", params))
+    async ({ compact = true, ...rest }) => jsonResult(await bridge.request("scenes.list", { ...rest, compact }))
   );
 
   server.tool(
     "foundry_get_scene",
-    "Get full details of a scene (or the currently viewed/active scene if sceneId is omitted), including its imageRect, tokens, and map notes.",
+    "Get details of a scene (or the currently viewed/active scene if sceneId is omitted), including its imageRect, tokens, and map notes.",
     {
-      sceneId: z.string().optional().describe("Scene ID or exact name (defaults to active/viewed scene)")
+      sceneId: z.string().optional().describe("Scene ID or exact name (defaults to active/viewed scene)"),
+      view: z.enum(["full", "summary"]).optional().describe("'full' (default) or 'summary' (omits tokens/notes/sounds/environment shader defaults while keeping counts, grid, and imageRect)"),
+      include: z
+        .array(z.enum(["tokens", "notes", "sounds", "environment"]))
+        .optional()
+        .describe("Optional explicit sections to include (overrides view)")
     },
     async (params) => jsonResult(await bridge.request("scenes.get", params))
   );
@@ -205,10 +213,14 @@ export function registerSceneTools(server: McpServer, bridge: FoundryBridge, def
 
   server.tool(
     "foundry_manage_walls_lights",
-    "List, add (segments, compact watertight polylines, or preset lights), update doors, or delete walls and ambient lights on a scene.",
+    "List, add (segments, compact watertight polylines, preset lights, or both in one call via addWallsAndLights), update doors, or delete walls and ambient lights on a scene.",
     {
       sceneId: z.string().optional(),
-      operation: z.enum(["list", "addWalls", "addLights", "setDoorState", "deleteWalls", "deleteLights"]),
+      operation: z.enum(["list", "addWalls", "addLights", "addWallsAndLights", "setDoorState", "deleteWalls", "deleteLights"]),
+      filter: z
+        .enum(["all", "walls", "doors", "lights"])
+        .optional()
+        .describe("Subset to return for operation='list' (default 'all')"),
       coordMode: z
         .enum(["normalized", "grid", "pixel"])
         .optional()

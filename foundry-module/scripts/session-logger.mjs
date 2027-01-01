@@ -156,7 +156,8 @@ export async function getSessionLogEntries({
   until,
   types,
   limit = 200,
-  includeSummary = true
+  includeSummary = true,
+  view = "both"
 } = {}) {
   await flushSessionLogNow();
   const all = readStoredLog();
@@ -186,6 +187,9 @@ export async function getSessionLogEntries({
 
   const maxLimit = Math.min(Math.max(Number(limit) || 200, 1), 2000);
   const events = filtered.slice(-maxLimit);
+  const effView = view === "summary" || view === "events" ? view : "both";
+  const wantEvents = effView !== "summary";
+  const wantSummary = effView === "summary" || (effView === "both" && includeSummary);
 
   const result = {
     enabled: isLoggingEnabled(),
@@ -195,10 +199,10 @@ export async function getSessionLogEntries({
     returnedCount: events.length,
     oldestStoredIso: all.length > 0 ? all[0].iso : null,
     newestStoredIso: all.length > 0 ? all[all.length - 1].iso : null,
-    events
+    ...(wantEvents ? { events } : {})
   };
 
-  if (includeSummary) {
+  if (wantSummary) {
     const scenesVisited = [];
     const transits = [];
     const combats = [];
@@ -206,6 +210,8 @@ export async function getSessionLogEntries({
     const currencyChanges = [];
     const rollTableDraws = [];
     const markers = [];
+    const otherEventCounts = {};
+    const otherEvents = [];
 
     for (const e of events) {
       if (e.type === "scene.activate") {
@@ -249,6 +255,12 @@ export async function getSessionLogEntries({
         });
       } else if (e.type === "session.marker") {
         markers.push({ iso: e.iso, label: e.label, notes: e.notes ?? "" });
+      } else {
+        const et = String(e.type ?? "unknown");
+        otherEventCounts[et] = (otherEventCounts[et] ?? 0) + 1;
+        if (otherEvents.length < 50) {
+          otherEvents.push({ iso: e.iso, type: et, summary: e.summary ?? null });
+        }
       }
     }
 
@@ -259,7 +271,8 @@ export async function getSessionLogEntries({
       itemChanges,
       currencyChanges,
       rollTableDraws,
-      markers
+      markers,
+      ...(Object.keys(otherEventCounts).length > 0 ? { otherEventCounts, otherEvents } : {})
     };
   }
 

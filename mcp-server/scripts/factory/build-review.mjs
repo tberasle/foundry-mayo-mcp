@@ -528,6 +528,49 @@ function renderQaOverlayForScene(scene, spec, repoRoot, artifactDir, qaCache = n
   }
 }
 
+function renderQaContactSheet(spec, qaOverlays, artifactDir, qaCache = null) {
+  if (process.platform !== "win32" || !fs.existsSync(QA_OVERLAY_SCRIPT) || qaOverlays.length < 2) return null;
+  const outName = `${spec.slug}_qa_contact_sheet.jpg`;
+  const outAbs = path.join(artifactDir, outName);
+  const items = qaOverlays.map((q) => ({ label: q.label, path: q.destAbs }));
+  const digest = crypto
+    .createHash("sha256")
+    .update(items.map((it) => `${it.label}|${fs.existsSync(it.path) ? hashFileSha256(it.path) : "missing"}`).join("\n"))
+    .digest("hex");
+
+  if (qaCache && qaCache.entries && qaCache.entries[outName] === digest && fs.existsSync(outAbs)) {
+    return toPosixPath(outAbs);
+  }
+
+  const tmpJson = path.join(os.tmpdir(), `foundry-qa-sheet-${spec.slug}-${process.pid}-${Date.now()}.json`);
+  fs.writeFileSync(tmpJson, JSON.stringify(items), "utf8");
+  try {
+    execFileSync(
+      "powershell",
+      [
+        "-ExecutionPolicy", "Bypass",
+        "-File", QA_OVERLAY_SCRIPT,
+        "-ContactSheetJsonPath", tmpJson,
+        "-OutputPath", outAbs
+      ],
+      { stdio: "pipe" }
+    );
+    if (qaCache && qaCache.entries) {
+      qaCache.entries[outName] = digest;
+      qaCache.dirty = true;
+    }
+    return toPosixPath(outAbs);
+  } catch {
+    return null;
+  } finally {
+    try {
+      if (fs.existsSync(tmpJson)) fs.unlinkSync(tmpJson);
+    } catch {
+      // ignore cleanup
+    }
+  }
+}
+
 function renderSectorTables(sectorData) {
   if (!sectorData || typeof sectorData !== "object") return [];
   const lines = [];
@@ -836,6 +879,8 @@ export function buildReviewDocs(rawSpec, opts = {}) {
   let artifactPath = null;
   const stagedAssets = [];
   const qaOverlays = [];
+  let qaContactSheet = null;
+  const qaInspectIndividually = [];
   const wantQaOverlays = Boolean(opts.qaOverlays);
   if (opts.artifactDir) {
     const artifactDir = path.resolve(opts.artifactDir);
@@ -921,11 +966,19 @@ export function buildReviewDocs(rawSpec, opts = {}) {
       const qaCache = { entries, dirty: false };
       for (const s of spec.scenes) {
         const qa = renderQaOverlayForScene(s, spec, repoRoot, artifactDir, qaCache);
-        if (qa) qaOverlays.push(qa);
+        if (qa) {
+          qaOverlays.push(qa);
+          const isSpace = s.role === "system" || s.role === "orbit" || s.role === "sector-chart" || String(s.tier ?? "").startsWith("SPACE-");
+          const isDenseTactical = !isSpace && (["L", "XL"].includes(String(s.tier ?? "").toUpperCase()) || (s.walls?.length ?? 0) >= 20);
+          if (isDenseTactical) qaInspectIndividually.push(qa.destPosix);
+        }
+      }
+      if (qaOverlays.length >= 2) {
+        qaContactSheet = renderQaContactSheet(spec, qaOverlays, artifactDir, qaCache);
       }
       if (qaCache.dirty) {
         try {
-          writeJsonAtomic(qaCachePath, qaCache.entries);
+          writeJsonAtomic(qaCachePath, qaCache.entries, { compact: true });
         } catch {
           // non-fatal cache write failure
         }
@@ -977,7 +1030,9 @@ export function buildReviewDocs(rawSpec, opts = {}) {
     artifactPath,
     stagedAssetsCount: stagedAssets.length,
     stagedAssets,
-    qaOverlays
+    qaOverlays,
+    ...(typeof qaContactSheet === "string" && qaContactSheet ? { qaContactSheet } : {}),
+    ...(Array.isArray(qaInspectIndividually) && qaInspectIndividually.length > 0 ? { qaInspectIndividually } : {})
   };
 }
 
@@ -1051,7 +1106,8 @@ function parseArgs(argv) {
     skipFiles: false,
     allowCustomAudio: false,
     qaOverlays: null,
-    summary: false
+    summary: false,
+    pretty: false
   };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -1062,6 +1118,7 @@ function parseArgs(argv) {
     else if (a === "--qa-overlays") opts.qaOverlays = true;
     else if (a === "--no-qa-overlays") opts.qaOverlays = false;
     else if (a === "--summary") opts.summary = true;
+    else if (a === "--pretty") opts.pretty = true;
     else if (!a.startsWith("-") && !opts.specPath) opts.specPath = a;
   }
   return opts;
@@ -1071,7 +1128,7 @@ const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPat
 if (isMain) {
   const opts = parseArgs(process.argv);
   if (!opts.specPath) {
-    console.error("Usage: node mcp-server/scripts/factory/build-review.mjs <specPath> [--artifact-dir <dir>] [--qa-overlays|--no-qa-overlays] [--skip-validate] [--skip-files] [--allow-custom-audio] [--summary]");
+    console.error("Usage: node mcp-server/scripts/factory/build-review.mjs <specPath> [--artifact-dir <dir>] [--qa-overlays|--no-qa-overlays] [--skip-validate] [--skip-files] [--allow-custom-audio] [--summary] [--pretty]");
     process.exit(1);
   }
   try {
@@ -1095,11 +1152,13 @@ if (isMain) {
           pagesCount: result.perMapPages.length,
           stagedAssetsCount: result.stagedAssetsCount,
           qaOverlaysCount: result.qaOverlays.length,
-          qaCachedCount: result.qaOverlays.filter((q) => q.cached).length
+          qaCachedCount: result.qaOverlays.filter((q) => q.cached).length,
+          ...(result.qaContactSheet ? { qaContactSheet: result.qaContactSheet } : {}),
+          ...(result.qaInspectIndividually?.length ? { qaInspectIndividually: result.qaInspectIndividually } : {})
         })
       );
     } else {
-      console.log(JSON.stringify(result, null, 2));
+      console.log(JSON.stringify(result, null, opts.pretty ? 2 : 0));
     }
   } catch (err) {
     console.error(err.message);

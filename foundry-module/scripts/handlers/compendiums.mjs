@@ -87,7 +87,7 @@ export const compendiumHandlers = {
     }));
   },
 
-  "compendiums.search": async ({ query, packId, type, limit = 50, fields } = {}) => {
+  "compendiums.search": async ({ query, packId, type, limit = 50, fields, compact = false, includeImg = true } = {}) => {
     const q = String(query ?? "").toLowerCase();
     let packs = packId ? [resolvePack(packId)] : game.packs.contents;
     if (type) {
@@ -96,19 +96,32 @@ export const compendiumHandlers = {
     const extraFields = Array.isArray(fields) ? fields.filter(Boolean) : [];
 
     const results = [];
+    const packLabels = {};
     for (const pack of packs) {
       const index = await pack.getIndex(extraFields.length > 0 ? { fields: extraFields } : undefined);
       for (const entry of index.contents) {
         if (!q || entry.name.toLowerCase().includes(q)) {
-          const row = {
-            uuid: entry.uuid ?? `Compendium.${pack.collection}.${pack.documentName}.${entry._id}`,
-            id: entry._id,
-            name: entry.name,
-            type: entry.type ?? pack.documentName,
-            img: entry.img ?? null,
-            packId: pack.collection,
-            packLabel: pack.metadata.label
-          };
+          const uuid = entry.uuid ?? `Compendium.${pack.collection}.${pack.documentName}.${entry._id}`;
+          let row;
+          if (compact) {
+            packLabels[pack.collection] = pack.metadata.label;
+            row = {
+              uuid,
+              name: entry.name,
+              type: entry.type ?? pack.documentName,
+              ...(includeImg && entry.img ? { img: entry.img } : {})
+            };
+          } else {
+            row = {
+              uuid,
+              id: entry._id,
+              name: entry.name,
+              type: entry.type ?? pack.documentName,
+              img: entry.img ?? null,
+              packId: pack.collection,
+              packLabel: pack.metadata.label
+            };
+          }
           if (extraFields.length > 0) {
             const fieldValues = {};
             for (const f of extraFields) {
@@ -124,11 +137,13 @@ export const compendiumHandlers = {
             }
           }
           results.push(row);
-          if (results.length >= limit) return results;
+          if (results.length >= limit) {
+            return compact ? { count: results.length, truncated: true, packs: packLabels, results } : results;
+          }
         }
       }
     }
-    return results;
+    return compact ? { count: results.length, packs: packLabels, results } : results;
   },
 
   "compendiums.get": async ({ uuid, packId, documentId, includeItems = true, view = "full" } = {}) => {

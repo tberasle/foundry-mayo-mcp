@@ -2,6 +2,7 @@ import { getSystemAdapter } from "../adapters/index.mjs";
 import { getFolderPath, MODULE_ID } from "../utils.mjs";
 import {
   collectChangedDocuments,
+  dedupeChatCards,
   formatChatMessage,
   parseSinceMs
 } from "../formatters.mjs";
@@ -67,16 +68,10 @@ export const worldHandlers = {
 
   "world.recap": async ({ chatLimit = 25, journalLimit = 10, sceneLimit = 10 } = {}) => {
     const messages = game.messages.contents.slice(-Math.min(Math.max(Number(chatLimit) || 25, 1), 100));
-    const recentChat = messages.map((m) => ({
-      id: m.id,
-      timestamp: m.timestamp,
-      isoTime: new Date(m.timestamp).toISOString(),
-      speaker: m.speaker?.alias || m.author?.name || "Unknown",
-      flavor: m.flavor || "",
-      content: (m.content || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 500),
-      rolls: (m.rolls ?? []).map((r) => ({ formula: r.formula, total: r.total })),
-      isWhisper: (m.whisper?.length ?? 0) > 0
-    }));
+    const resolveUserName = (id) => game.users.get(id)?.name ?? id;
+    const recentChat = dedupeChatCards(
+      messages.map((m) => formatChatMessage(m, { contentMode: "text", resolveUserName }))
+    );
 
     const combat = game.combat
       ? {
@@ -154,7 +149,7 @@ export const worldHandlers = {
     };
   },
 
-  "chat.list": async ({ limit = 30, speaker, includeWhispers = true, since, contentMode = "text" } = {}) => {
+  "chat.list": async ({ limit = 30, speaker, includeWhispers = true, since, contentMode = "text", dedupeCards = true } = {}) => {
     let msgs = game.messages.contents;
     if (!includeWhispers) {
       msgs = msgs.filter((m) => !m.whisper?.length);
@@ -169,7 +164,8 @@ export const worldHandlers = {
     }
     const slice = msgs.slice(-Math.min(Math.max(Number(limit) || 30, 1), 200));
     const resolveUserName = (id) => game.users.get(id)?.name ?? id;
-    return slice.map((m) => formatChatMessage(m, { contentMode, resolveUserName }));
+    const formatted = slice.map((m) => formatChatMessage(m, { contentMode, resolveUserName }));
+    return dedupeCards ? dedupeChatCards(formatted) : formatted;
   },
 
   "world.list_changed": async ({ since, types, includePages = true, limit = 200 } = {}) => {
@@ -502,6 +498,7 @@ export const worldHandlers = {
     types,
     limit = 200,
     includeSummary = true,
+    view = "both",
     label,
     notes,
     beforeIso,
@@ -509,7 +506,7 @@ export const worldHandlers = {
   } = {}) => {
     switch (operation) {
       case "get":
-        return await getSessionLogEntries({ since, until, types, limit, includeSummary });
+        return await getSessionLogEntries({ since, until, types, limit, includeSummary, view });
       case "mark": {
         if (!label) throw new Error("label is required for operation='mark' (e.g., 'Session 5 End').");
         const entry = recordSessionEvent("session.marker", {

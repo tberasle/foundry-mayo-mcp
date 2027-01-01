@@ -7,20 +7,44 @@ import { jsonResult } from "./helpers.js";
 export function registerJournalTools(server: McpServer, bridge: FoundryBridge) {
   server.tool(
     "foundry_list_journals",
-    "List Journal Entries in Foundry VTT along with their folders and page outlines.",
+    "List Journal Entries in Foundry VTT along with their folders, page counts, and optional page outlines.",
     {
-      folderPath: z.string().optional().describe("Optional sidebar folder path substring filter")
+      folderPath: z.string().optional().describe("Optional sidebar folder path substring filter"),
+      query: z.string().optional().describe("Optional journal name substring filter"),
+      limit: z.number().int().min(1).max(500).optional().describe("Optional max journals to return"),
+      includePages: z.boolean().optional().describe("Include full page outline array per journal (default false; returns pageCount)"),
+      includeOwnership: z.boolean().optional().describe("Include full per-user ownership map (default false; returns gmOnly boolean)")
     },
-    async (params) => jsonResult(await bridge.request("journals.list", params))
+    async ({ includePages = false, includeOwnership = false, ...rest }) =>
+      jsonResult(await bridge.request("journals.list", { ...rest, includePages, includeOwnership }))
   );
 
   server.tool(
     "foundry_get_journal",
-    "Read a full Journal Entry and all of its pages by ID or exact name.",
+    "Read one or more Journal Entries (or specific pages) by ID or exact name. Defaults to lossless plain-text ('text', preserves @UUID links); pass contentMode='html' when inspecting raw HTML for edits.",
     {
-      journalId: z.string().describe("JournalEntry ID or exact name")
+      journalId: z.string().optional().describe("Single JournalEntry ID or exact name"),
+      journalIds: z.array(z.string()).max(20).optional().describe("Batch read multiple JournalEntry IDs or exact names in one call"),
+      pageId: z.string().optional().describe("Return only this page ID"),
+      pageIds: z.array(z.string()).optional().describe("Return only these page IDs"),
+      pageName: z.string().optional().describe("Return only pages matching this name (exact or substring)"),
+      includeContent: z.boolean().optional().describe("Include page body content (default true; false returns page outline only)"),
+      contentMode: z
+        .enum(["text", "html"])
+        .optional()
+        .describe("Content format: 'text' (default, lossless HTML-to-plain-text preserving @UUID links) or 'html' (raw Foundry HTML)")
     },
-    async (params) => jsonResult(await bridge.request("journals.get", params))
+    async ({ journalId, journalIds, contentMode = "text", ...rest }) => {
+      if (Array.isArray(journalIds) && journalIds.length > 0) {
+        const calls = journalIds.map((id) => ({
+          action: "journals.get",
+          params: { journalId: id, contentMode, ...rest }
+        }));
+        return jsonResult(await bridge.request("batch.execute", { calls }));
+      }
+      if (!journalId) throw new Error("journalId or journalIds is required.");
+      return jsonResult(await bridge.request("journals.get", { journalId, contentMode, ...rest }));
+    }
   );
 
   server.tool(

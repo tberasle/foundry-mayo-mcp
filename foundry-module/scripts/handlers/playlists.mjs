@@ -8,8 +8,10 @@ function resolvePlaylist(playlistIdOrName) {
   return game.playlists.find((p) => p.name.toLowerCase() === q) ?? null;
 }
 
-function summarizePlaylist(p) {
-  return {
+function summarizePlaylist(p, { includeSounds = true } = {}) {
+  const soundDocs = p.sounds?.contents ?? [];
+  const playingSound = soundDocs.find((s) => s.playing)?.name ?? null;
+  const out = {
     id: p.id,
     uuid: p.uuid,
     name: p.name,
@@ -19,7 +21,11 @@ function summarizePlaylist(p) {
     folder: p.folder ? getFolderPath(p.folder) : null,
     mcpGenerated: Boolean(p.flags?.["foundry-mayo-mcp"]?.generated),
     batch: p.flags?.["foundry-mayo-mcp"]?.batch ?? null,
-    sounds: (p.sounds?.contents ?? []).map((s) => ({
+    soundCount: soundDocs.length,
+    ...(playingSound ? { playingSound } : {})
+  };
+  if (includeSounds) {
+    out.sounds = soundDocs.map((s) => ({
       id: s.id,
       uuid: s.uuid,
       name: s.name,
@@ -28,8 +34,9 @@ function summarizePlaylist(p) {
       repeat: Boolean(s.repeat),
       playing: Boolean(s.playing),
       fade: s.fade ?? null
-    }))
-  };
+    }));
+  }
+  return out;
 }
 
 export const playlistHandlers = {
@@ -46,6 +53,7 @@ export const playlistHandlers = {
     sceneId,
     soundId,
     soundName,
+    includeSounds = true,
     batch,
     source
   } = {}) => {
@@ -58,8 +66,14 @@ export const playlistHandlers = {
         }
         return {
           count: lists.length,
-          playlists: lists.map(summarizePlaylist)
+          playlists: lists.map((p) => summarizePlaylist(p, { includeSounds }))
         };
+      }
+
+      case "get": {
+        const pl = resolvePlaylist(playlistId || name);
+        if (!pl) throw new Error(`Playlist not found: "${playlistId || name}"`);
+        return summarizePlaylist(pl, { includeSounds: true });
       }
 
       case "createOrUpdate": {

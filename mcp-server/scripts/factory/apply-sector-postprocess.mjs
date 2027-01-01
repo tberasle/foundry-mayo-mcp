@@ -86,24 +86,127 @@ function buildTargetPattern(targetName) {
   return new RegExp(`\\b(?:${alt})\\b${DEFAULT_ADJECTIVE_GUARD}`, "i");
 }
 
-function buildPlanOps(plan) {
+/**
+ * Safely replaces plain-text occurrences of `find` in HTML with `replace`.
+ * Never touches HTML tags, <code> blocks, or existing @UUID[...]{...} links.
+ */
+export function replaceTextInHtml(html, find, replace, { regex = false, flags = "g", replaceAll = true, includeHeadings = true } = {}) {
+  if (!html || find === undefined || find === null || find === "") return { html: String(html ?? ""), changed: false, count: 0 };
+  let rx;
+  if (find instanceof RegExp) {
+    rx = find;
+  } else if (regex) {
+    const effFlags = replaceAll && !flags.includes("g") ? `${flags}g` : flags;
+    rx = new RegExp(String(find), effFlags);
+  } else {
+    rx = new RegExp(escapeRegex(String(find)), replaceAll ? "g" : "");
+  }
+  const tokenRe = /(@UUID\[[^\]]+\]\{[^}]*\}|<[^>]+>|[^<@]+|@)/g;
+  const parts = String(html).match(tokenRe);
+  if (!parts) return { html: String(html), changed: false, count: 0 };
+
+  let insideCode = 0;
+  let insideHeading = 0;
+  let count = 0;
+  const replacementStr = String(replace ?? "");
+  const out = parts.map((tok) => {
+    if (tok.startsWith("<")) {
+      const lower = tok.toLowerCase();
+      if (/^<code\b/.test(lower)) insideCode++;
+      else if (/^<\/code\b/.test(lower)) insideCode = Math.max(0, insideCode - 1);
+      else if (/^<h[1-6]\b/.test(lower)) insideHeading++;
+      else if (/^<\/h[1-6]\b/.test(lower)) insideHeading = Math.max(0, insideHeading - 1);
+      return tok;
+    }
+    if (tok.startsWith("@UUID[") || insideCode > 0 || (!includeHeadings && insideHeading > 0)) return tok;
+    if (!replaceAll && count > 0) return tok;
+    if (rx.global) rx.lastIndex = 0;
+    if (!rx.test(tok)) return tok;
+    if (rx.global) rx.lastIndex = 0;
+    return tok.replace(rx, (...args) => {
+      count++;
+      if (regex) {
+        return replacementStr.replace(/\$(\d+|&)/g, (_, grp) => (grp === "&" ? args[0] : (args[Number(grp)] ?? "")));
+      }
+      return replacementStr;
+    });
+  });
+  return { html: out.join(""), changed: count > 0, count };
+}
+
+/**
+ * Splits a Quest Compendium Markdown file by `## <Page Name>` headings into page objects.
+ */
+export function parsePagesFromMarkdown(mdText) {
+  const lines = String(mdText ?? "").replace(/^\uFEFF/, "").split(/\r?\n/);
+  const pages = [];
+  let current = null;
+  for (const line of lines) {
+    const m = /^##\s+(.+?)\s*$/.exec(line);
+    if (m) {
+      if (current) pages.push({ name: current.name, type: "text", content: current.lines.join("\n").trim() });
+      current = { name: m[1].trim(), lines: [] };
+      continue;
+    }
+    if (current) {
+      if (line.trim() === "---" && current.lines.length === 0) continue;
+      current.lines.push(line);
+    }
+  }
+  if (current) {
+    const body = current.lines.join("\n").replace(/\n---\s*$/, "").trim();
+    pages.push({ name: current.name, type: "text", content: body });
+  }
+  // Clean trailing horizontal rules left between pages
+  for (const p of pages) {
+    p.content = p.content.replace(/(?:\r?\n)+---\s*$/, "").trim();
+  }
+  return pages;
+}
+
+function resolveQuestPages(qc, repoRoot) {
+  if (!qc) return [];
+  if (Array.isArray(qc.pages) && qc.pages.length > 0) return qc.pages;
+  if (qc.pagesFromMarkdown) {
+    const mdPath = resolveLocal(qc.pagesFromMarkdown, repoRoot);
+    if (!fs.existsSync(mdPath)) {
+      throw new Error(`questCompendium.pagesFromMarkdown not found: "${mdPath}"`);
+    }
+    return parsePagesFromMarkdown(fs.readFileSync(mdPath, "utf8"));
+  }
+  return [];
+}
+
+function buildPlanOps(plan, repoRoot) {
   const ops = [];
   let n = 1;
   const push = (step, action, summary) => ops.push({ order: n++, step, action, summary });
 
-  if (plan.questCompendium && Array.isArray(plan.questCompendium.pages)) {
+  if (plan.questCompendium && (Array.isArray(plan.questCompendium.pages) || plan.questCompendium.pagesFromMarkdown)) {
+    const pCount = Array.isArray(plan.questCompendium.pages)
+      ? plan.questCompendium.pages.length
+      : (repoRoot ? resolveQuestPages(plan.questCompendium, repoRoot).length : "md");
     push(
       "questCompendium",
       "journals.createOrUpsert",
-      `${plan.questCompendium.name || "(default Quest Compendium)"} (${plan.questCompendium.pages.length} page(s), gmOnly: true)`
+      `${plan.questCompendium.name || "(default Quest Compendium)"} (${pCount} page(s), gmOnly: true)`
     );
   }
   for (const jp of plan.journalPages ?? []) {
     push("journalPages", "journals.upsert_page", `${jp.journalId} -> "${jp.pageName}"`);
   }
+  for (const jtp of plan.journalTextPatches ?? []) {
+    const parts = [];
+    if (jtp.patches?.length) parts.push(`${jtp.patches.length} patch(es)`);
+    if (jtp.append || jtp.appendHtml) parts.push("append");
+    push("journalTextPatches", "journals.upsert_page", `${jtp.journalId} -> "${jtp.pageName}" (${parts.join(", ") || "noop"})`);
+  }
   for (const jo of plan.journalOwnershipUpdates ?? []) {
     const label = jo.ownership ? JSON.stringify(jo.ownership) : (jo.gmOnly ? "gmOnly" : "public");
     push("journalOwnershipUpdates", "journals.update", `${jo.journalId} -> ownership ${label}`);
+  }
+  if (plan.autoFixIdLeaks?.enabled) {
+    push("autoFixIdLeaks", "journals.upsert_page", "Deterministically replace leaked draft star IDs in live journals");
   }
   if (plan.autoLinkCandidates?.enabled) {
     push("autoLinkCandidates", "journals.upsert_page", "Auto-link plain-text candidate-crosslink @UUID mentions from post-process-audit.json");
@@ -174,7 +277,7 @@ export async function applySectorPostProcess(rawPlan, client, opts = {}) {
 
   const repoRoot = opts.repoRoot ? path.resolve(opts.repoRoot) : findRepoRoot();
   const dryRun = Boolean(opts.dryRun);
-  const operations = buildPlanOps(plan);
+  const operations = buildPlanOps(plan, repoRoot);
 
   if (dryRun) {
     return {
@@ -198,7 +301,11 @@ export async function applySectorPostProcess(rawPlan, client, opts = {}) {
   const summary = {
     questCompendium: null,
     journalPages: 0,
+    journalTextPatchedPages: 0,
+    journalTextPatchCount: 0,
     journalOwnershipUpdates: 0,
+    idLeaksFixedPages: 0,
+    idLeaksFixedCount: 0,
     autoLinkedPages: 0,
     autoLinkedCount: 0,
     mapNoteUpdates: 0,
@@ -217,12 +324,13 @@ export async function applySectorPostProcess(rawPlan, client, opts = {}) {
 
   let questJournalId = sectorData.foundry?.questJournalId ?? null;
 
-  // 1. Quest & Arc Compendium (GM-only, idempotent)
-  if (plan.questCompendium && Array.isArray(plan.questCompendium.pages)) {
+  // 1. Quest & Arc Compendium (GM-only, idempotent; supports inline pages[] or pagesFromMarkdown)
+  const resolvedQuestPages = plan.questCompendium ? resolveQuestPages(plan.questCompendium, repoRoot) : [];
+  if (plan.questCompendium && resolvedQuestPages.length > 0) {
     const qc = plan.questCompendium;
     const qcName = qc.name || `${sectorData.sectorName} — GM Quest & Arc Compendium`;
     const qcFolder = qc.folderPath || defaultFolder;
-    const preparedPages = qc.pages.map((p, idx) => ({
+    const preparedPages = resolvedQuestPages.map((p, idx) => ({
       name: p.name || `Page ${idx + 1}`,
       type: p.type || "text",
       sort: p.sort !== undefined ? Number(p.sort) : idx * 10,
@@ -240,7 +348,7 @@ export async function applySectorPostProcess(rawPlan, client, opts = {}) {
     let targetJournalId = qc.journalId ?? questJournalId ?? null;
     if (targetJournalId) {
       try {
-        await client.request("journals.get", { journalId: targetJournalId });
+        await client.request("journals.get", { journalId: targetJournalId, contentMode: "html" });
       } catch {
         targetJournalId = null;
       }
@@ -285,8 +393,11 @@ export async function applySectorPostProcess(rawPlan, client, opts = {}) {
     let mirrorPath = null;
     if (qc.writeLocalMirror !== false) {
       const mirrorAbs = path.join(sectorDir, "quest-compendium.md");
-      fs.mkdirSync(sectorDir, { recursive: true });
-      fs.writeFileSync(mirrorAbs, buildQuestMirrorMarkdown(qcName, qc.pages), "utf8");
+      const sourceAbs = qc.pagesFromMarkdown ? path.resolve(resolveLocal(qc.pagesFromMarkdown, repoRoot)) : null;
+      if (!sourceAbs || path.resolve(mirrorAbs) !== sourceAbs) {
+        fs.mkdirSync(sectorDir, { recursive: true });
+        fs.writeFileSync(mirrorAbs, buildQuestMirrorMarkdown(qcName, resolvedQuestPages), "utf8");
+      }
       mirrorPath = toPosixPath(path.relative(repoRoot, mirrorAbs));
     }
 
@@ -329,79 +440,198 @@ export async function applySectorPostProcess(rawPlan, client, opts = {}) {
     summary.journalOwnershipUpdates++;
   }
 
-  // 2c. Built-in HTML-safe autoLinkCandidates using audit + live journal cache
-  if (plan.autoLinkCandidates?.enabled) {
-    const cfg = plan.autoLinkCandidates;
-    const auditPath = cfg.auditPath ? resolveLocal(cfg.auditPath, repoRoot) : path.join(sectorDir, "post-process-audit.json");
-    if (fs.existsSync(auditPath)) {
-      const auditData = readJsonFile(auditPath);
-      const cachePath = cfg.liveJournalsPath
-        ? resolveLocal(cfg.liveJournalsPath, repoRoot)
-        : path.join(sectorDir, "post-process-live-journals.json");
-      const liveCache = fs.existsSync(cachePath) ? readJsonFile(cachePath)?.journals ?? {} : {};
-      const excludeTargets = new Set((cfg.excludeTargets ?? []).map((x) => String(x).toLowerCase()));
-      const includeJournals = Array.isArray(cfg.includeJournals) && cfg.includeJournals.length > 0
-        ? new Set(cfg.includeJournals.map((x) => String(x).toLowerCase()))
-        : null;
-      const onlySystemLinks = Boolean(cfg.onlySystemLinks);
+  // 2c. Shared live-journal cache & batched dirtyPages for journalTextPatches, autoFixIdLeaks, and autoLinkCandidates
+  const needsJournalBatch =
+    (Array.isArray(plan.journalTextPatches) && plan.journalTextPatches.length > 0) ||
+    Boolean(plan.autoFixIdLeaks?.enabled) ||
+    Boolean(plan.autoLinkCandidates?.enabled);
 
-      const candidates = (auditData.missingCrossLinks ?? []).filter((c) => {
-        if (c.kind !== "candidate-crosslink") return false;
-        if (onlySystemLinks && !String(c.suggestedUuid ?? "").startsWith("Scene.")) return false;
-        if (excludeTargets.has(String(c.targetName ?? "").toLowerCase())) return false;
-        if (includeJournals && !includeJournals.has(String(c.fromJournal ?? "").toLowerCase()) && !includeJournals.has(String(c.journalId ?? "").toLowerCase())) return false;
-        return true;
-      });
+  if (needsJournalBatch) {
+    const defaultAuditPath = path.join(sectorDir, "post-process-audit.json");
+    const defaultCachePath = path.join(sectorDir, "post-process-live-journals.json");
+    const customCachePath =
+      plan.autoLinkCandidates?.liveJournalsPath || plan.autoFixIdLeaks?.liveJournalsPath;
+    const cachePath = customCachePath ? resolveLocal(customCachePath, repoRoot) : defaultCachePath;
+    const liveCache = fs.existsSync(cachePath) ? readJsonFile(cachePath)?.journals ?? {} : {};
 
-      const fetchedJournals = new Map();
-      const getJournalDoc = async (ref) => {
-        if (!ref) return null;
-        if (fetchedJournals.has(ref)) return fetchedJournals.get(ref);
-        if (liveCache[ref]) {
-          fetchedJournals.set(ref, liveCache[ref]);
-          return liveCache[ref];
-        }
-        const byName = Object.values(liveCache).find((j) => String(j.name ?? "").toLowerCase() === String(ref).toLowerCase());
-        if (byName) {
-          fetchedJournals.set(ref, byName);
-          return byName;
-        }
-        try {
-          const doc = await client.request("journals.get", { journalId: ref });
-          fetchedJournals.set(ref, doc);
-          return doc;
-        } catch {
-          return null;
-        }
-      };
-
-      const dirtyPages = new Map(); // `${journalId}::${pageName}` -> { journalId, pageName, html }
-      for (const c of candidates) {
-        const jDoc = await getJournalDoc(c.journalId || c.fromJournal);
-        if (!jDoc?.id) continue;
-        const page = (jDoc.pages ?? []).find((p) => p.name === c.pageName);
-        if (!page || page.type === "image") continue;
-        const key = `${jDoc.id}::${page.name}`;
-        const curHtml = dirtyPages.get(key)?.html ?? touchedPages.get(key) ?? String(page.content ?? "");
-        const pat = buildTargetPattern(c.targetName);
-        if (!pat) continue;
-        const res = linkFirstTextMatch(curHtml, pat, c.suggestedUuid);
-        if (res.changed) {
-          dirtyPages.set(key, { journalId: jDoc.id, pageName: page.name, html: res.html });
-          summary.autoLinkedCount++;
-        }
+    const fetchedJournals = new Map();
+    const getJournalDoc = async (ref) => {
+      if (!ref) return null;
+      if (fetchedJournals.has(ref)) return fetchedJournals.get(ref);
+      if (liveCache[ref]) {
+        fetchedJournals.set(ref, liveCache[ref]);
+        return liveCache[ref];
       }
+      const byName = Object.values(liveCache).find((j) => String(j.name ?? "").toLowerCase() === String(ref).toLowerCase());
+      if (byName) {
+        fetchedJournals.set(ref, byName);
+        return byName;
+      }
+      try {
+        const doc = await client.request("journals.get", { journalId: ref, contentMode: "html" });
+        fetchedJournals.set(ref, doc);
+        return doc;
+      } catch {
+        return null;
+      }
+    };
 
-      for (const dp of dirtyPages.values()) {
-        await client.request("journals.upsert_page", {
-          journalId: dp.journalId,
-          pageName: dp.pageName,
-          contentHtml: dp.html
+    const dirtyPages = new Map(); // `${journalId}::${pageName}` -> { journalId, pageName, html, reasons: Set }
+    const markDirty = (journalId, pageName, html, reason) => {
+      const key = `${journalId}::${pageName}`;
+      const prev = dirtyPages.get(key);
+      if (prev) {
+        prev.html = html;
+        prev.reasons.add(reason);
+      } else {
+        dirtyPages.set(key, { journalId, pageName, html, reasons: new Set([reason]) });
+      }
+    };
+    const getPageHtml = (jDoc, page) => {
+      const key = `${jDoc.id}::${page.name}`;
+      return dirtyPages.get(key)?.html ?? touchedPages.get(key) ?? String(page.content ?? "");
+    };
+
+    // 2c-i. Deterministic journalTextPatches (find/replace + append without full-page re-emission)
+    for (const jtp of plan.journalTextPatches ?? []) {
+      const jDoc = await getJournalDoc(jtp.journalId);
+      if (!jDoc?.id) {
+        summary.warnings.push(`journalTextPatches: journal "${jtp.journalId}" not found.`);
+        continue;
+      }
+      const page = (jDoc.pages ?? []).find(
+        (p) => (jtp.pageId && p.id === jtp.pageId) || String(p.name ?? "") === String(jtp.pageName ?? "")
+      );
+      if (!page || page.type === "image") {
+        summary.warnings.push(`journalTextPatches: page "${jtp.pageName || jtp.pageId}" not found in "${jDoc.name}".`);
+        continue;
+      }
+      let curHtml = getPageHtml(jDoc, page);
+      let changed = false;
+      for (const patch of jtp.patches ?? []) {
+        const rep = replaceQuestToken(String(patch.replace ?? ""), questJournalId);
+        const res = replaceTextInHtml(curHtml, patch.find, rep, {
+          regex: Boolean(patch.regex),
+          flags: patch.flags ?? "g",
+          replaceAll: patch.replaceAll !== false
         });
-        summary.autoLinkedPages++;
+        if (res.changed) {
+          curHtml = res.html;
+          changed = true;
+          summary.journalTextPatchCount += res.count;
+        }
       }
-    } else {
-      summary.warnings.push(`autoLinkCandidates enabled but audit file not found: ${auditPath}`);
+      if (jtp.appendHtml !== undefined) {
+        const add = replaceQuestToken(String(jtp.appendHtml), questJournalId);
+        if (add) {
+          curHtml = curHtml ? `${curHtml}\n${add}` : add;
+          changed = true;
+          summary.journalTextPatchCount++;
+        }
+      } else if (jtp.append !== undefined) {
+        const addMd = replaceQuestToken(String(jtp.append), questJournalId);
+        const addHtml = markdownToFoundryHtml(addMd);
+        if (addHtml) {
+          curHtml = curHtml ? `${curHtml}\n${addHtml}` : addHtml;
+          changed = true;
+          summary.journalTextPatchCount++;
+        }
+      }
+      if (changed) markDirty(jDoc.id, page.name, curHtml, "patch");
+    }
+
+    // 2c-ii. Deterministic HTML-safe autoFixIdLeaks using post-process-audit.json
+    if (plan.autoFixIdLeaks?.enabled) {
+      const cfg = plan.autoFixIdLeaks;
+      const auditPath = cfg.auditPath ? resolveLocal(cfg.auditPath, repoRoot) : defaultAuditPath;
+      if (fs.existsSync(auditPath)) {
+        const auditData = readJsonFile(auditPath);
+        const excludeIds = new Set((cfg.excludeIds ?? []).map((x) => String(x).toLowerCase()));
+        const includeJournals = Array.isArray(cfg.includeJournals) && cfg.includeJournals.length > 0
+          ? new Set(cfg.includeJournals.map((x) => String(x).toLowerCase()))
+          : null;
+        const customMap = new Map(
+          Object.entries(cfg.replacements ?? {}).map(([k, v]) => [String(k).toLowerCase(), String(v)])
+        );
+
+        const leaks = (auditData.idLeakIssues ?? []).filter((lk) => {
+          if (lk.scope === "historical") return false;
+          if (excludeIds.has(String(lk.leakedId ?? "").toLowerCase())) return false;
+          if (includeJournals && !includeJournals.has(String(lk.source ?? "").toLowerCase()) && !includeJournals.has(String(lk.journalId ?? "").toLowerCase())) {
+            return false;
+          }
+          return true;
+        });
+
+        for (const lk of leaks) {
+          const jRef = lk.journalId || lk.source;
+          const jDoc = await getJournalDoc(jRef);
+          if (!jDoc?.id) continue;
+          const page = (jDoc.pages ?? []).find((p) => p.name === lk.location || p.name === lk.pageName);
+          if (!page || page.type === "image") continue;
+          const targetName = customMap.get(String(lk.leakedId).toLowerCase()) ?? lk.canonicalName;
+          if (!targetName) continue;
+          const curHtml = getPageHtml(jDoc, page);
+          const rx = new RegExp(`\\b${escapeRegex(lk.leakedId)}\\b`, "gi");
+          const res = replaceTextInHtml(curHtml, rx, targetName, { replaceAll: true });
+          if (res.changed) {
+            markDirty(jDoc.id, page.name, res.html, "idLeak");
+            summary.idLeaksFixedCount += res.count;
+          }
+        }
+      } else {
+        summary.warnings.push(`autoFixIdLeaks enabled but audit file not found: ${auditPath}`);
+      }
+    }
+
+    // 2c-iii. Built-in HTML-safe autoLinkCandidates using audit + live journal cache
+    if (plan.autoLinkCandidates?.enabled) {
+      const cfg = plan.autoLinkCandidates;
+      const auditPath = cfg.auditPath ? resolveLocal(cfg.auditPath, repoRoot) : defaultAuditPath;
+      if (fs.existsSync(auditPath)) {
+        const auditData = readJsonFile(auditPath);
+        const excludeTargets = new Set((cfg.excludeTargets ?? []).map((x) => String(x).toLowerCase()));
+        const includeJournals = Array.isArray(cfg.includeJournals) && cfg.includeJournals.length > 0
+          ? new Set(cfg.includeJournals.map((x) => String(x).toLowerCase()))
+          : null;
+        const onlySystemLinks = Boolean(cfg.onlySystemLinks);
+
+        const candidates = (auditData.missingCrossLinks ?? []).filter((c) => {
+          if (c.kind !== "candidate-crosslink") return false;
+          if (onlySystemLinks && !String(c.suggestedUuid ?? "").startsWith("Scene.")) return false;
+          if (excludeTargets.has(String(c.targetName ?? "").toLowerCase())) return false;
+          if (includeJournals && !includeJournals.has(String(c.fromJournal ?? "").toLowerCase()) && !includeJournals.has(String(c.journalId ?? "").toLowerCase())) return false;
+          return true;
+        });
+
+        for (const c of candidates) {
+          const jDoc = await getJournalDoc(c.journalId || c.fromJournal);
+          if (!jDoc?.id) continue;
+          const page = (jDoc.pages ?? []).find((p) => p.name === c.pageName);
+          if (!page || page.type === "image") continue;
+          const curHtml = getPageHtml(jDoc, page);
+          const pat = buildTargetPattern(c.targetName);
+          if (!pat) continue;
+          const res = linkFirstTextMatch(curHtml, pat, c.suggestedUuid);
+          if (res.changed) {
+            markDirty(jDoc.id, page.name, res.html, "autoLink");
+            summary.autoLinkedCount++;
+          }
+        }
+      } else {
+        summary.warnings.push(`autoLinkCandidates enabled but audit file not found: ${auditPath}`);
+      }
+    }
+
+    for (const dp of dirtyPages.values()) {
+      await client.request("journals.upsert_page", {
+        journalId: dp.journalId,
+        pageName: dp.pageName,
+        contentHtml: dp.html
+      });
+      if (dp.reasons.has("patch")) summary.journalTextPatchedPages++;
+      if (dp.reasons.has("idLeak")) summary.idLeaksFixedPages++;
+      if (dp.reasons.has("autoLink")) summary.autoLinkedPages++;
     }
   }
 
@@ -676,11 +906,13 @@ export async function applySectorPostProcess(rawPlan, client, opts = {}) {
 
 function parseArgs(argv) {
   const args = argv.slice(2);
-  const opts = { planPath: null, dryRun: false, json: false };
+  const opts = { planPath: null, dryRun: false, json: false, pretty: false, summary: false };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === "--dry-run") opts.dryRun = true;
     else if (a === "--json") opts.json = true;
+    else if (a === "--pretty") opts.pretty = true;
+    else if (a === "--summary") opts.summary = true;
     else if (!a.startsWith("-") && !opts.planPath) opts.planPath = a;
   }
   return opts;
@@ -690,7 +922,7 @@ const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPat
 if (isMain) {
   const opts = parseArgs(process.argv);
   if (!opts.planPath) {
-    console.error("Usage: node mcp-server/scripts/factory/apply-sector-postprocess.mjs <planJsonPath> [--dry-run] [--json]");
+    console.error("Usage: node mcp-server/scripts/factory/apply-sector-postprocess.mjs <planJsonPath> [--dry-run] [--summary] [--json] [--pretty]");
     process.exit(1);
   }
   const absPlan = path.resolve(opts.planPath);
@@ -704,9 +936,12 @@ if (isMain) {
     const result = opts.dryRun
       ? await applySectorPostProcess(raw, null, { repoRoot, dryRun: true })
       : await withFoundryClient((client) => applySectorPostProcess(raw, client, { repoRoot, dryRun: false }));
-    console.log(JSON.stringify(result, null, opts.json ? 0 : 2));
+    const out = opts.summary && opts.dryRun
+      ? { ok: result.ok, dryRun: true, sectorSlug: result.sectorSlug, operationCount: result.operationCount }
+      : result;
+    console.log(JSON.stringify(out, null, opts.pretty ? 2 : 0));
   } catch (err) {
-    console.error(JSON.stringify({ ok: false, error: err.message }, null, 2));
+    console.error(JSON.stringify({ ok: false, error: err.message }));
     process.exit(1);
   }
 }

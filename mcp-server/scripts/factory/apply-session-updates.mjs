@@ -18,6 +18,7 @@ import { withFoundryClient } from "../foundry-client.mjs";
 import { findRepoRoot } from "./lib/catalogs.mjs";
 import { upsertCampaignGraph } from "./lib/graph.mjs";
 import { readJsonFile, resolveQueryScript, toPosixPath, writeJsonAtomic } from "./lib/manifest.mjs";
+import { replaceTextInHtml } from "./apply-sector-postprocess.mjs";
 
 function resolveLocal(relPath, repoRoot) {
   return path.isAbsolute(relPath) ? relPath : path.join(repoRoot, relPath);
@@ -97,14 +98,52 @@ export async function applySessionUpdates(rawPlan, client, opts = {}) {
     marker: null
   };
 
-  // 1. Journal pages
+  // 1. Journal pages (supports full replacement, HTML-safe patches[], and append/appendHtml)
+  const fetchedJournals = new Map();
   for (const jp of plan.journalPages ?? []) {
-    const contentHtml =
+    let contentHtml =
       jp.contentHtml !== undefined
         ? jp.contentHtml
         : jp.content !== undefined
           ? markdownToFoundryHtml(jp.content)
           : undefined;
+
+    const hasPatchOrAppend =
+      (Array.isArray(jp.patches) && jp.patches.length > 0) ||
+      jp.append !== undefined ||
+      jp.appendHtml !== undefined;
+
+    if (hasPatchOrAppend) {
+      let baseHtml = contentHtml;
+      if (baseHtml === undefined) {
+        let jDoc = fetchedJournals.get(jp.journalId);
+        if (!jDoc) {
+          jDoc = await client.request("journals.get", { journalId: jp.journalId, contentMode: "html" });
+          fetchedJournals.set(jp.journalId, jDoc);
+        }
+        const existingPage = (jDoc?.pages ?? []).find(
+          (p) => (jp.pageId && p.id === jp.pageId) || String(p.name ?? "") === String(jp.pageName ?? "")
+        );
+        baseHtml = String(existingPage?.content ?? "");
+      }
+      for (const patch of jp.patches ?? []) {
+        const res = replaceTextInHtml(baseHtml, patch.find, patch.replace, {
+          regex: Boolean(patch.regex),
+          flags: patch.flags ?? "g",
+          replaceAll: patch.replaceAll !== false
+        });
+        baseHtml = res.html;
+      }
+      if (jp.appendHtml !== undefined) {
+        const add = String(jp.appendHtml);
+        baseHtml = baseHtml ? `${baseHtml}\n${add}` : add;
+      } else if (jp.append !== undefined) {
+        const addHtml = markdownToFoundryHtml(String(jp.append));
+        baseHtml = baseHtml ? `${baseHtml}\n${addHtml}` : addHtml;
+      }
+      contentHtml = baseHtml;
+    }
+
     await client.request("journals.upsert_page", {
       journalId: jp.journalId,
       ...(jp.pageId ? { pageId: jp.pageId } : {}),
@@ -341,11 +380,13 @@ export async function applySessionUpdates(rawPlan, client, opts = {}) {
 
 function parseArgs(argv) {
   const args = argv.slice(2);
-  const opts = { planPath: null, dryRun: false, json: false };
+  const opts = { planPath: null, dryRun: false, json: false, pretty: false, summary: false };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === "--dry-run") opts.dryRun = true;
     else if (a === "--json") opts.json = true;
+    else if (a === "--pretty") opts.pretty = true;
+    else if (a === "--summary") opts.summary = true;
     else if (!a.startsWith("-") && !opts.planPath) opts.planPath = a;
   }
   return opts;
@@ -355,7 +396,7 @@ const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPat
 if (isMain) {
   const opts = parseArgs(process.argv);
   if (!opts.planPath) {
-    console.error("Usage: node mcp-server/scripts/factory/apply-session-updates.mjs <updatesJsonPath> [--dry-run] [--json]");
+    console.error("Usage: node mcp-server/scripts/factory/apply-session-updates.mjs <updatesJsonPath> [--dry-run] [--summary] [--json] [--pretty]");
     process.exit(1);
   }
   const absPlan = path.resolve(opts.planPath);
@@ -369,9 +410,12 @@ if (isMain) {
     const result = opts.dryRun
       ? await applySessionUpdates(raw, null, { repoRoot, dryRun: true })
       : await withFoundryClient((client) => applySessionUpdates(raw, client, { repoRoot, dryRun: false }));
-    console.log(JSON.stringify(result, null, opts.json ? 0 : 2));
+    const out = opts.summary && opts.dryRun
+      ? { ok: result.ok, dryRun: true, operationCount: result.operationCount }
+      : result;
+    console.log(JSON.stringify(out, null, opts.pretty ? 2 : 0));
   } catch (err) {
-    console.error(JSON.stringify({ ok: false, error: err.message }, null, 2));
+    console.error(JSON.stringify({ ok: false, error: err.message }));
     process.exit(1);
   }
 }

@@ -467,6 +467,7 @@ function buildGraphSubgraph(graph, sector, systemRecords) {
   }
 
   const seedIds = new Set();
+  const pcIds = new Set();
   const sectorCodeLow = String(sector.sectorCode ?? "").toLowerCase();
   const sectorSlugLow = String(sector.slug ?? "").toLowerCase();
   const matchTokens = new Set([sectorCodeLow, sectorSlugLow].filter(Boolean));
@@ -477,8 +478,10 @@ function buildGraphSubgraph(graph, sector, systemRecords) {
     const idLow = String(n.id ?? "").toLowerCase();
     const locLow = String(n.location ?? "").toLowerCase();
     const tags = (n.tags ?? []).map((t) => String(t).toLowerCase());
+    if (n.type === "pc") {
+      pcIds.add(n.id);
+    }
     if (
-      n.type === "pc" ||
       matchTokens.has(idLow) ||
       matchTokens.has(locLow) ||
       tags.some((t) => matchTokens.has(t))
@@ -487,7 +490,7 @@ function buildGraphSubgraph(graph, sector, systemRecords) {
     }
   }
 
-  const visited = new Set(seedIds);
+  const visited = new Set([...seedIds, ...pcIds]);
   const queue = [...seedIds].map((id) => ({ id, depth: 0 }));
   const edgeSet = new Set();
   while (queue.length > 0) {
@@ -502,6 +505,14 @@ function buildGraphSubgraph(graph, sector, systemRecords) {
     }
   }
 
+  // Include direct (1-hop) edges for PCs without cascading depth-2 into unrelated sectors
+  for (const pcId of pcIds) {
+    for (const item of adj.get(pcId) ?? []) {
+      edgeSet.add(item.edge);
+      visited.add(item.other);
+    }
+  }
+
   return {
     nodes: [...visited].map((id) => byId.get(id)).filter(Boolean),
     edges: [...edgeSet]
@@ -511,7 +522,7 @@ function buildGraphSubgraph(graph, sector, systemRecords) {
 /**
  * Formats a sector post-processing audit report as scannable Markdown with UUID cheat-sheet.
  */
-export function formatSectorAuditMarkdown(report) {
+export function formatSectorAuditMarkdown(report, { includeHistorical = false } = {}) {
   const counts = report.summary ?? {};
   const lines = [
     `# Sector Post-Processing Audit — ${report.sectorName} (\`${report.sectorCode}\`)`,
@@ -558,12 +569,19 @@ export function formatSectorAuditMarkdown(report) {
     }
   }
 
-  if (report.idLeakIssues.length > 0) {
-    lines.push("", `## Leaked Draft Star IDs (${report.idLeakIssues.length})`);
-    for (const lk of report.idLeakIssues.slice(0, 60)) {
+  const shownLeaks =
+    report.mode === "live" && !includeHistorical
+      ? report.idLeakIssues.filter((lk) => lk.scope !== "historical")
+      : report.idLeakIssues;
+  const hiddenHistoricalCount = report.idLeakIssues.length - shownLeaks.length;
+  if (shownLeaks.length > 0) {
+    lines.push("", `## Leaked Draft Star IDs (${shownLeaks.length}${hiddenHistoricalCount > 0 ? ` live; ${hiddenHistoricalCount} historical omitted` : ""})`);
+    for (const lk of shownLeaks.slice(0, 60)) {
       lines.push(`- \`${lk.leakedId}\` (→ *${lk.canonicalName}*) in **${lk.source}** (${lk.location}): *"${lk.snippet}"*`);
     }
-    if (report.idLeakIssues.length > 60) lines.push(`- *...and ${report.idLeakIssues.length - 60} more in \`post-process-audit.json\`.*`);
+    if (shownLeaks.length > 60) lines.push(`- *...and ${shownLeaks.length - 60} more in \`post-process-audit.json\`.*`);
+  } else if (hiddenHistoricalCount > 0) {
+    lines.push("", `## Leaked Draft Star IDs (0 live; ${hiddenHistoricalCount} historical in local build specs omitted — pass \`--include-historical\` to list)`);
   }
 
   if (report.duplicateActors.length > 0) {
@@ -781,7 +799,7 @@ export async function auditSector(client, opts = {}) {
     // Fetch full sector journals concurrently
     await runWithConcurrency(sectorJournals, concurrency, async (jSum) => {
       try {
-        const full = await client.request("journals.get", { journalId: jSum.id });
+        const full = await client.request("journals.get", { journalId: jSum.id, contentMode: "html" });
         liveJournalsById.set(jSum.id, full);
       } catch {
         // leave uncached
@@ -1749,8 +1767,12 @@ export async function auditSector(client, opts = {}) {
   if (opts.writeFiles !== false) {
     const outDir = opts.outDir ? path.resolve(opts.outDir) : sectorDir;
     fs.mkdirSync(outDir, { recursive: true });
-    writeJsonAtomic(path.join(outDir, "post-process-audit.json"), report);
-    fs.writeFileSync(path.join(outDir, "post-process-report.md"), formatSectorAuditMarkdown(report), "utf8");
+    writeJsonAtomic(path.join(outDir, "post-process-audit.json"), report, { compact: true });
+    fs.writeFileSync(
+      path.join(outDir, "post-process-report.md"),
+      formatSectorAuditMarkdown(report, { includeHistorical: Boolean(opts.includeHistorical) }),
+      "utf8"
+    );
     report.outputFiles = {
       auditJson: toPosixPath(path.join(outDir, "post-process-audit.json")),
       reportMd: toPosixPath(path.join(outDir, "post-process-report.md"))
@@ -1780,12 +1802,144 @@ export async function auditSector(client, opts = {}) {
         )
       };
       const cachePath = path.join(outDir, "post-process-live-journals.json");
-      writeJsonAtomic(cachePath, liveJournalsCache);
+      writeJsonAtomic(cachePath, liveJournalsCache, { compact: true });
       report.outputFiles.liveJournalsJson = toPosixPath(cachePath);
     }
   }
 
   return report;
+}
+
+export function formatSectorAuditSummary(report) {
+  const c = report.summary ?? {};
+  const nonZero = [];
+  const push = (label, n) => { if (Number(n) > 0) nonZero.push(`${label}=${n}`); };
+  push("starSync", report.starSyncIssues?.length);
+  push("liveIdLeaks", c.liveIdLeakIssues ?? report.idLeakIssues?.filter((l) => l.scope !== "historical").length);
+  push("historicalIdLeaks", c.historicalIdLeakIssues ?? report.idLeakIssues?.filter((l) => l.scope === "historical").length);
+  push("duplicateActors", report.duplicateActors?.length);
+  push("requiredCrossLinks", report.missingCrossLinks?.filter((x) => x.kind !== "candidate-crosslink").length);
+  push("candidateCrossLinks", report.missingCrossLinks?.filter((x) => x.kind === "candidate-crosslink").length);
+  push("spoilerLeaks", report.spoilerLeaks?.length);
+  push("graphSync", report.graphSyncIssues?.length);
+  push("brokenUuids", report.brokenUuids?.length);
+  push("brokenRegions", report.brokenRegions?.length);
+  push("traversal", report.traversalIssues?.length);
+  push("hygiene", report.hygieneIssues?.length);
+
+  return {
+    ok: Boolean(report.ok),
+    sectorSlug: report.sectorSlug,
+    sectorCode: report.sectorCode,
+    sectorName: report.sectorName,
+    mode: report.mode,
+    systemsBuilt: report.systems?.length ?? 0,
+    unbuiltStars: report.unbuiltStars?.length ?? 0,
+    questJournalId: report.questJournalId ?? null,
+    issues: nonZero,
+    outputFiles: report.outputFiles ?? null
+  };
+}
+
+/**
+ * Slices cached post-process-audit.json / post-process-live-journals.json without reading full 300KB+ blobs.
+ */
+export function querySectorAudit(sectorDir, querySpec) {
+  const auditPath = path.join(sectorDir, "post-process-audit.json");
+  if (!fs.existsSync(auditPath)) {
+    throw new Error(`Audit cache not found: ${auditPath}. Run audit-sector.mjs first.`);
+  }
+  const report = readJsonFile(auditPath);
+  const spec = String(querySpec ?? "summary").trim();
+  const low = spec.toLowerCase();
+
+  if (low === "summary") return formatSectorAuditSummary(report);
+  if (low === "issues") {
+    return {
+      ok: report.ok,
+      starSyncIssues: report.starSyncIssues,
+      liveIdLeaks: (report.idLeakIssues ?? []).filter((l) => l.scope !== "historical"),
+      duplicateActors: report.duplicateActors,
+      requiredCrossLinks: (report.missingCrossLinks ?? []).filter((c) => c.kind !== "candidate-crosslink"),
+      spoilerLeaks: report.spoilerLeaks,
+      graphSyncIssues: report.graphSyncIssues,
+      brokenUuids: report.brokenUuids,
+      brokenRegions: report.brokenRegions,
+      traversalIssues: report.traversalIssues,
+      hygieneIssues: report.hygieneIssues
+    };
+  }
+  if (low === "leaks") {
+    return (report.idLeakIssues ?? []).filter((l) => l.scope !== "historical");
+  }
+  if (low === "candidates" || low.startsWith("candidates:")) {
+    const filter = spec.includes(":") ? spec.slice(spec.indexOf(":") + 1).trim().toLowerCase() : "";
+    const all = (report.missingCrossLinks ?? []).filter((c) => c.kind === "candidate-crosslink");
+    return filter
+      ? all.filter((c) => String(c.fromJournal ?? "").toLowerCase().includes(filter) || String(c.journalId ?? "").toLowerCase() === filter)
+      : all;
+  }
+  if (low === "systems") {
+    return (report.corpus?.systems ?? []).map((s) => ({
+      slug: s.slug,
+      systemName: s.systemName,
+      starId: s.starId,
+      primarySceneId: s.primarySceneId,
+      gmDossierId: s.gmDossierId,
+      sceneCount: s.scenes?.length ?? 0,
+      actorCount: s.actors?.length ?? 0,
+      lootCount: s.loot?.length ?? 0
+    }));
+  }
+  if (low.startsWith("system:")) {
+    const target = spec.slice("system:".length).trim().toLowerCase();
+    const hit = (report.corpus?.systems ?? []).find(
+      (s) => String(s.slug ?? "").toLowerCase() === target || String(s.starId ?? "").toLowerCase() === target
+    );
+    if (!hit) throw new Error(`System "${target}" not found in audit corpus.`);
+    return hit;
+  }
+  if (low.startsWith("journal:")) {
+    const cachePath = path.join(sectorDir, "post-process-live-journals.json");
+    if (!fs.existsSync(cachePath)) {
+      throw new Error(`Live journals cache not found: ${cachePath}. Run live audit-sector.mjs first.`);
+    }
+    const cache = readJsonFile(cachePath)?.journals ?? {};
+    const rest = spec.slice("journal:".length);
+    const sepIdx = rest.indexOf(":");
+    const jRef = (sepIdx >= 0 ? rest.slice(0, sepIdx) : rest).trim();
+    const pageFilter = sepIdx >= 0 ? rest.slice(sepIdx + 1).trim() : "";
+    const jDoc =
+      cache[jRef] ??
+      Object.values(cache).find((j) => String(j.name ?? "").toLowerCase() === jRef.toLowerCase()) ??
+      Object.values(cache).find((j) => String(j.name ?? "").toLowerCase().includes(jRef.toLowerCase()));
+    if (!jDoc) throw new Error(`Journal "${jRef}" not found in live journals cache.`);
+    if (!pageFilter) {
+      return {
+        id: jDoc.id,
+        name: jDoc.name,
+        folder: jDoc.folder,
+        ownership: jDoc.ownership,
+        pages: (jDoc.pages ?? []).map((p) => ({
+          id: p.id,
+          name: p.name,
+          type: p.type,
+          chars: String(p.content ?? "").length
+        }))
+      };
+    }
+    const pLow = pageFilter.toLowerCase();
+    const matched = (jDoc.pages ?? []).filter(
+      (p) => String(p.id ?? "").toLowerCase() === pLow || String(p.name ?? "").toLowerCase().includes(pLow)
+    );
+    return { id: jDoc.id, name: jDoc.name, pages: matched };
+  }
+  if (low === "graph") {
+    return report.corpus?.graphSubgraph ?? { nodes: [], edges: [] };
+  }
+  throw new Error(
+    `Unknown --query "${spec}". Supported: summary, issues, leaks, candidates[:journal], systems, system:<slug>, journal:<idOrName>[:page], graph.`
+  );
 }
 
 function parseArgs(argv) {
@@ -1795,7 +1949,11 @@ function parseArgs(argv) {
     offline: false,
     outDir: null,
     writeFiles: true,
-    json: false
+    json: false,
+    stdout: false,
+    pretty: false,
+    includeHistorical: false,
+    query: null
   };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -1804,6 +1962,10 @@ function parseArgs(argv) {
     else if (a === "--out-dir") opts.outDir = args[++i];
     else if (a === "--no-write") opts.writeFiles = false;
     else if (a === "--json") opts.json = true;
+    else if (a === "--stdout") opts.stdout = true;
+    else if (a === "--pretty") opts.pretty = true;
+    else if (a === "--include-historical") opts.includeHistorical = true;
+    else if (a === "--query") opts.query = args[++i];
   }
   return opts;
 }
@@ -1812,22 +1974,34 @@ const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPat
 if (isMain) {
   const opts = parseArgs(process.argv);
   if (!opts.sectorSlug) {
-    console.error("Usage: node mcp-server/scripts/factory/audit-sector.mjs --sector <slug> [--offline] [--out-dir <dir>] [--no-write] [--json]");
+    console.error(
+      "Usage: node mcp-server/scripts/factory/audit-sector.mjs --sector <slug> [--offline] [--out-dir <dir>] [--no-write] [--stdout] [--json] [--pretty] [--include-historical] [--query <slice>]"
+    );
     process.exit(1);
   }
   try {
     const repoRoot = findRepoRoot();
+    if (opts.query) {
+      const sectorDir = opts.outDir
+        ? path.resolve(opts.outDir)
+        : path.join(repoRoot, "campaign-notes", "sectors", opts.sectorSlug);
+      const sliced = querySectorAudit(sectorDir, opts.query);
+      console.log(JSON.stringify(sliced, null, opts.pretty ? 2 : 0));
+      process.exit(0);
+    }
     const report = opts.offline
       ? await auditSector(null, { repoRoot, ...opts })
       : await withFoundryClient((client) => auditSector(client, { repoRoot, ...opts }));
     if (opts.json) {
-      console.log(JSON.stringify(report, null, 2));
+      console.log(JSON.stringify(report, null, opts.pretty ? 2 : 0));
+    } else if (opts.stdout || opts.writeFiles === false) {
+      console.log(formatSectorAuditMarkdown(report, { includeHistorical: opts.includeHistorical }));
     } else {
-      console.log(formatSectorAuditMarkdown(report));
+      console.log(JSON.stringify(formatSectorAuditSummary(report)));
     }
     process.exit(report.ok ? 0 : 1);
   } catch (err) {
-    console.error(JSON.stringify({ ok: false, error: err.message }, null, 2));
+    console.error(JSON.stringify({ ok: false, error: err.message }));
     process.exit(1);
   }
 }

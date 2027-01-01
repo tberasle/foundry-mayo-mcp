@@ -8,10 +8,11 @@
   Never modifies the source map image.
 #>
 param(
-  [Parameter(Mandatory = $true)]
-  [string]$ImagePath,
+  [string]$ImagePath = "",
 
   [string]$OverlayJsonPath = "",
+
+  [string]$ContactSheetJsonPath = "",
 
   [Parameter(Mandatory = $true)]
   [string]$OutputPath,
@@ -35,7 +36,102 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
-if (-not (Test-Path -LiteralPath $ImagePath)) {
+Add-Type -AssemblyName System.Drawing
+
+if (-not [string]::IsNullOrWhiteSpace($ContactSheetJsonPath)) {
+  if (-not (Test-Path -LiteralPath $ContactSheetJsonPath)) {
+    throw "ContactSheetJsonPath not found: $ContactSheetJsonPath"
+  }
+  $items = @(Get-Content -LiteralPath $ContactSheetJsonPath -Raw -Encoding UTF8 | ConvertFrom-Json)
+  if ($items.Count -eq 0) {
+    throw "ContactSheetJsonPath contains no items."
+  }
+  $cols = if ($items.Count -le 2) { $items.Count } elseif ($items.Count -le 4) { 2 } else { 3 }
+  $rows = [int][Math]::Ceiling($items.Count / [double]$cols)
+  $tileW = 760
+  $tileH = 540
+  $pad = 14
+  $labelH = 30
+  $sheetW = $cols * $tileW + ($cols + 1) * $pad
+  $sheetH = $rows * ($tileH + $labelH) + ($rows + 1) * $pad
+
+  $outDir = Split-Path -Parent $OutputPath
+  if ($outDir -and -not (Test-Path -LiteralPath $outDir)) {
+    New-Item -ItemType Directory -Path $outDir -Force | Out-Null
+  }
+
+  $bmp = New-Object System.Drawing.Bitmap($sheetW, $sheetH)
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $font = New-Object System.Drawing.Font("Segoe UI", 12, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Pixel)
+  $bgBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 14, 18, 28))
+  $cardBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 22, 28, 42))
+  $fgBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::White)
+  try {
+    $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+    $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+    $g.FillRectangle($bgBrush, 0, 0, $sheetW, $sheetH)
+
+    for ($idx = 0; $idx -lt $items.Count; $idx++) {
+      $it = $items[$idx]
+      $c = $idx % $cols
+      $r = [int][Math]::Floor($idx / $cols)
+      $x0 = $pad + $c * ($tileW + $pad)
+      $y0 = $pad + $r * ($tileH + $labelH + $pad)
+      $g.FillRectangle($cardBrush, $x0, $y0, $tileW, $tileH + $labelH)
+      $lbl = if ($it.label) { [string]$it.label } else { "Tile $($idx + 1)" }
+      $g.DrawString($lbl, $font, $fgBrush, [float]($x0 + 8), [float]($y0 + 7))
+
+      $p = [string]$it.path
+      if ($p -and (Test-Path -LiteralPath $p)) {
+        $tileImg = [System.Drawing.Image]::FromFile($p)
+        try {
+          $scale = [Math]::Min($tileW / [double]$tileImg.Width, $tileH / [double]$tileImg.Height)
+          $dw = [int][Math]::Round($tileImg.Width * $scale)
+          $dh = [int][Math]::Round($tileImg.Height * $scale)
+          $dx = $x0 + [int][Math]::Floor(($tileW - $dw) / 2)
+          $dy = $y0 + $labelH + [int][Math]::Floor(($tileH - $dh) / 2)
+          $g.DrawImage($tileImg, $dx, $dy, $dw, $dh)
+        } finally {
+          $tileImg.Dispose()
+        }
+      }
+    }
+
+    $jpegCodec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() |
+      Where-Object { $_.MimeType -eq "image/jpeg" } |
+      Select-Object -First 1
+    $encParams = New-Object System.Drawing.Imaging.EncoderParameters(1)
+    $encParams.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter(
+      [System.Drawing.Imaging.Encoder]::Quality,
+      [long]$JpegQuality
+    )
+    try {
+      $bmp.Save($OutputPath, $jpegCodec, $encParams)
+    } finally {
+      $encParams.Dispose()
+    }
+  } finally {
+    $fgBrush.Dispose()
+    $cardBrush.Dispose()
+    $bgBrush.Dispose()
+    $font.Dispose()
+    $g.Dispose()
+    $bmp.Dispose()
+  }
+
+  $outFile = Get-Item -LiteralPath $OutputPath
+  [ordered]@{
+    status = "ok"
+    output = $outFile.FullName
+    width  = $sheetW
+    height = $sheetH
+    tiles  = $items.Count
+    sizeKB = [Math]::Round($outFile.Length / 1KB, 1)
+  } | ConvertTo-Json -Depth 3 -Compress
+  exit 0
+}
+
+if ([string]::IsNullOrWhiteSpace($ImagePath) -or -not (Test-Path -LiteralPath $ImagePath)) {
   throw "ImagePath not found: $ImagePath"
 }
 if (-not $GridOnly) {
@@ -46,8 +142,6 @@ if (-not $GridOnly) {
     throw "OverlayJsonPath not found: $OverlayJsonPath"
   }
 }
-
-Add-Type -AssemblyName System.Drawing
 
 function Parse-HexColor([string]$hex, [int]$alpha = 255) {
   if ([string]::IsNullOrWhiteSpace($hex)) {
@@ -536,4 +630,4 @@ $outFile = Get-Item -LiteralPath $OutputPath
   height   = $outH
   sizeKB   = [Math]::Round($outFile.Length / 1KB, 1)
   gridOnly = [bool]$GridOnly
-} | ConvertTo-Json -Depth 3
+} | ConvertTo-Json -Depth 3 -Compress

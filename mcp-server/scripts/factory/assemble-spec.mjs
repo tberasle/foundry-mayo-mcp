@@ -207,16 +207,14 @@ export function assembleBlueprint(rootSpecPath, opts = {}) {
       strict: Boolean(opts.strict)
     });
     if (!val.ok) {
-      const err = new Error(
-        `Assembled blueprint failed validation (${val.errors.length} error(s)):\n- ${val.errors.join("\n- ")}`
-      );
+      const err = new Error(`Assembled blueprint failed validation (${val.errors.length} error(s)).`);
       err.validation = val;
       throw err;
     }
     validationResult = { ok: val.ok, errors: val.errors, warnings: val.warnings, stats: val.stats };
   }
 
-  writeJsonAtomic(outPath, working);
+  writeJsonAtomic(outPath, working, { compact: true });
 
   let reviewResult = null;
   if (opts.review) {
@@ -237,7 +235,9 @@ export function assembleBlueprint(rootSpecPath, opts = {}) {
       pagesCount: rev.perMapPages.length,
       stagedAssetsCount: rev.stagedAssetsCount,
       qaOverlaysCount: rev.qaOverlays.length,
-      qaCachedCount: rev.qaOverlays.filter((q) => q.cached).length
+      qaCachedCount: rev.qaOverlays.filter((q) => q.cached).length,
+      ...(rev.qaContactSheet ? { qaContactSheet: rev.qaContactSheet } : {}),
+      ...(rev.qaInspectIndividually?.length ? { qaInspectIndividually: rev.qaInspectIndividually } : {})
     };
   }
 
@@ -273,7 +273,8 @@ function parseArgs(argv) {
     allowCustomAudio: false,
     strict: false,
     summary: false,
-    json: false
+    json: false,
+    pretty: false
   };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -294,6 +295,7 @@ function parseArgs(argv) {
     else if (a === "--strict") opts.strict = true;
     else if (a === "--summary") opts.summary = true;
     else if (a === "--json") opts.json = true;
+    else if (a === "--pretty") opts.pretty = true;
     else if (!a.startsWith("-") && !opts.rootSpecPath) opts.rootSpecPath = a;
   }
   return opts;
@@ -304,7 +306,7 @@ if (isMain) {
   const opts = parseArgs(process.argv);
   if (!opts.rootSpecPath) {
     console.error(
-      "Usage: node mcp-server/scripts/factory/assemble-spec.mjs <rootSpecPath> [--out <specPath>] [--validate] [--snap] [--snap-walls] [--snap-regions|--no-snap-regions] [--fill-dark-pockets] [--review] [--artifact-dir <dir>] [--no-qa-overlays] [--skip-files] [--allow-custom-audio] [--strict] [--summary] [--json]"
+      "Usage: node mcp-server/scripts/factory/assemble-spec.mjs <rootSpecPath> [--out <specPath>] [--validate] [--snap] [--snap-walls] [--snap-regions|--no-snap-regions] [--fill-dark-pockets] [--review] [--artifact-dir <dir>] [--no-qa-overlays] [--skip-files] [--allow-custom-audio] [--strict] [--summary] [--json] [--pretty]"
     );
     process.exit(1);
   }
@@ -325,15 +327,24 @@ if (isMain) {
       };
       console.log(JSON.stringify(compact));
     } else {
-      console.log(JSON.stringify(res, null, opts.json ? 0 : 2));
+      console.log(JSON.stringify(res, null, opts.pretty ? 2 : 0));
     }
   } catch (err) {
+    const uniqueErrors = err.validation ? [...new Set(err.validation.errors)] : null;
+    const cappedErrors = uniqueErrors && uniqueErrors.length > 40 ? uniqueErrors.slice(0, 40) : uniqueErrors;
     const payload = {
       ok: false,
       error: err.message,
-      ...(err.validation ? { errors: err.validation.errors, warnings: err.validation.warnings } : {})
+      ...(cappedErrors
+        ? {
+            totalErrors: uniqueErrors.length,
+            errors: cappedErrors,
+            ...(uniqueErrors.length > 40 ? { truncatedErrors: uniqueErrors.length - 40 } : {}),
+            warnings: err.validation.warnings
+          }
+        : {})
     };
-    console.error(JSON.stringify(payload, null, opts.json ? 0 : 2));
+    console.error(JSON.stringify(payload));
     process.exit(1);
   }
 }
