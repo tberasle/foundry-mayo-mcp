@@ -25,9 +25,9 @@ function snapshotActor(actor) {
 }
 
 function isPrimaryGM() {
-  if (!game.user?.isGM) return false;
-  const activeGM = game.users?.activeGM;
-  return !activeGM || activeGM.id === game.user.id;
+  if (!globalThis.game?.user?.isGM) return false;
+  const activeGM = globalThis.game.users?.activeGM;
+  return !activeGM || activeGM.id === globalThis.game.user.id;
 }
 
 function isLoggingEnabled() {

@@ -1,0 +1,61 @@
+/* Foundry Mayo MCP — Arrival Banner & Diegetic Journal/Chat Callouts */
+
+#mayo-arrival-banner.mayo-arrival-banner {
+  position: fixed;
+  left: 50%;
+  bottom: 92px;
+  transform: translate(-50%, 14px);
+  z-index: 65;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 420ms ease, transform 420ms ease;
+  max-width: min(640px, 84vw);
+}
+
+#mayo-arrival-banner.mayo-arrival-banner.is-visible {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+#mayo-arrival-banner .mayo-arrival-card {
+  background: linear-gradient(90deg, rgba(6, 12, 24, 0.92) 0%, rgba(12, 22, 40, 0.86) 82%, rgba(12, 22, 40, 0.55) 100%);
+  border-left: 4px solid var(--mayo-banner-accent, #38bdf8);
+  border-top: 1px solid rgba(148, 163, 184, 0.22);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(6px);
+  padding: 12px 24px 12px 18px;
+  border-radius: 3px;
+  color: #f8fafc;
+}
+
+#mayo-arrival-banner .mayo-arrival-threat {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--mayo-banner-accent, #38bdf8);
+  margin-bottom: 3px;
+}
+
+#mayo-arrival-banner .mayo-arrival-title {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  line-height: 1.18;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.65);
+}
+
+#mayo-arrival-banner .mayo-arrival-subtitle {
+  margin-top: 4px;
+  font-size: 13px;
+  color: #cbd5e1;
+  letter-spacing: 0.02em;
+}
+
+.mayo-callout p:last-child,
+.mayo-tx-body p:last-child {
+  margin-bottom: 0;
+}

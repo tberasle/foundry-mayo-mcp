@@ -59,49 +59,65 @@ export function registerJournalTools(server: McpServer, bridge: FoundryBridge) {
 
   server.tool(
     "foundry_create_journal",
-    "Create a new Foundry Journal Entry with one or more pages (Markdown is automatically converted to clean Foundry HTML).",
+    "Create a new Foundry Journal Entry with one or more pages (Markdown supports :::secret, :::readaloud, :::datapad, :::comms, :::save fences and [[/check]] enrichers).",
     {
       name: z.string().describe("Journal Entry title"),
       folderPath: z.string().optional().describe("Sidebar folder path (e.g., 'Campaign/Session Notes')"),
+      ownership: z.record(z.number().int().min(0).max(3)).optional().describe("Optional JournalEntry ownership map"),
+      gmOnly: z.boolean().optional().describe("Convenience shorthand for ownership: true={default:0}, false={default:2}"),
       pages: z
         .array(
           z.object({
             name: z.string().describe("Page title"),
-            type: z.enum(["text", "image"]).optional().describe("Page type (default 'text')"),
+            type: z.enum(["text", "image", "video", "pdf"]).optional().describe("Page type (default 'text')"),
             content: z.string().optional().describe("Page content in Markdown or HTML"),
-            src: z.string().optional().describe("Image path in Foundry Data/ when type='image'"),
+            src: z.string().optional().describe("Media path in Foundry Data/ when type is 'image', 'video', or 'pdf'"),
             caption: z.string().optional(),
-            sort: z.number().int().optional().describe("Optional page sort order (e.g., 0 to pin at top)")
+            sort: z.number().int().optional().describe("Optional page sort order (e.g., 0 to pin at top)"),
+            ownership: z.record(z.number().int().min(0).max(3)).optional().describe("Optional per-page ownership override"),
+            gmOnly: z.boolean().optional().describe("Per-page ownership shorthand: true={default:0}, false={default:2}")
           })
         )
         .optional(),
       batch: z.string().optional().describe("Optional MCP provenance batch tag"),
       source: z.string().optional().describe("Optional MCP provenance source tag")
     },
-    async ({ pages, ...rest }) => {
+    async ({ pages, ownership, gmOnly, ...rest }) => {
+      const resolvedOwnership = ownership ?? (gmOnly !== undefined ? { default: gmOnly ? 0 : 2 } : undefined);
       const preparedPages = (pages ?? []).map((p) => ({
         name: p.name,
         type: p.type ?? "text",
         contentHtml: p.content ? markdownToFoundryHtml(p.content) : "",
         src: p.src,
         caption: p.caption,
-        ...(p.sort !== undefined ? { sort: p.sort } : {})
+        ...(p.sort !== undefined ? { sort: p.sort } : {}),
+        ...(p.ownership !== undefined ? { ownership: p.ownership } : {}),
+        ...(p.gmOnly !== undefined ? { gmOnly: p.gmOnly } : {})
       }));
-      return jsonResult(await bridge.request("journals.create", { ...rest, pages: preparedPages }));
+      return jsonResult(
+        await bridge.request("journals.create", {
+          ...rest,
+          ...(resolvedOwnership !== undefined ? { ownership: resolvedOwnership } : {}),
+          pages: preparedPages
+        })
+      );
     }
   );
 
   server.tool(
     "foundry_upsert_journal_page",
-    "Create a new page or update an existing page inside a Foundry Journal Entry (accepts Markdown or HTML).",
+    "Create a new page or update an existing page inside a Foundry Journal Entry (accepts Markdown with :::secret/callout fences or HTML, plus per-page ownership).",
     {
       journalId: z.string().describe("JournalEntry ID or exact name"),
       pageId: z.string().optional().describe("Existing page ID to update"),
       pageName: z.string().describe("Page name (matched if pageId omitted; created if not found)"),
       content: z.string().optional().describe("Page content in Markdown or HTML"),
-      type: z.enum(["text", "image"]).optional(),
+      type: z.enum(["text", "image", "video", "pdf"]).optional(),
       src: z.string().optional(),
-      sort: z.number().int().optional().describe("Optional page sort order (e.g., 0 to pin at top)")
+      caption: z.string().optional(),
+      sort: z.number().int().optional().describe("Optional page sort order (e.g., 0 to pin at top)"),
+      ownership: z.record(z.number().int().min(0).max(3)).optional().describe("Optional per-page ownership override"),
+      gmOnly: z.boolean().optional().describe("Per-page ownership shorthand: true={default:0}, false={default:2}")
     },
     async ({ content, ...rest }) => {
       return jsonResult(
@@ -145,10 +161,12 @@ export function registerJournalTools(server: McpServer, bridge: FoundryBridge) {
 
   server.tool(
     "foundry_show_journal",
-    "Show a Journal Entry (or specific page) to connected players in Foundry.",
+    "Show a Journal Entry (or specific page) to all connected players or specific targeted users/PCs in Foundry.",
     {
-      journalId: z.string(),
-      pageId: z.string().optional()
+      journalId: z.string().describe("JournalEntry ID or exact name"),
+      pageId: z.string().optional(),
+      users: z.array(z.string()).optional().describe("Optional target user IDs, usernames, or PC actor names (omit to show to all players)"),
+      force: z.boolean().optional().describe("Force-open for players even without prior ownership (default true)")
     },
     async (params) => jsonResult(await bridge.request("journals.show", params))
   );

@@ -4,6 +4,7 @@ import { registerCustomHandler, listRegisteredActions } from "./handlers/index.m
 import { registerSystemAdapter, getSystemAdapter } from "./adapters/index.mjs";
 import { transitApi } from "./transit-engine.mjs";
 import { sensorApi } from "./sensor-engine.mjs";
+import { broadcastApi } from "./broadcast-engine.mjs";
 import {
   registerSessionLogSettings,
   registerSessionLogHooks,
@@ -109,6 +110,7 @@ Hooks.once("init", () => {
 
   registerSessionLogSettings();
   sensorApi.registerInit();
+  broadcastApi.registerInit();
 });
 
 Hooks.once("ready", () => {
@@ -125,6 +127,7 @@ Hooks.once("ready", () => {
       getSystemAdapter,
       transit: transitApi,
       sensors: sensorApi,
+      broadcast: broadcastApi,
       sessionLog: {
         record: recordSessionEvent,
         get: getSessionLogEntries,
@@ -135,6 +138,7 @@ Hooks.once("ready", () => {
 
   transitApi.registerSocketListener();
   sensorApi.registerReady();
+  broadcastApi.registerReady();
   registerSessionLogHooks();
 
   if (game.user?.isGM) {

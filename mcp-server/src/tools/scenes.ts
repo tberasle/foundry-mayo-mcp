@@ -6,6 +6,33 @@ import { FoundryBridge } from "../ws-bridge.js";
 import { getImageDimensions, guessMimeType, parseDd2vttFile } from "../image-utils.js";
 import { jsonResult } from "./helpers.js";
 
+const initialViewSchema = z
+  .object({
+    x: z.number().optional().describe("Initial camera focus X (0..1 normalized by default, or grid/pixel)"),
+    y: z.number().optional().describe("Initial camera focus Y (0..1 normalized by default, or grid/pixel)"),
+    scale: z.number().min(0.15).max(3).optional().describe("Initial camera zoom scale (e.g., 0.5–1.2)"),
+    coordMode: z.enum(["normalized", "grid", "pixel"]).optional().describe("Coordinate mode for x/y (default 'normalized')")
+  })
+  .optional()
+  .describe("Initial camera framing when opening the scene");
+
+const arrivalBannerSchema = z
+  .union([
+    z.string(),
+    z.boolean(),
+    z.object({
+      enabled: z.boolean().optional(),
+      title: z.string().optional(),
+      subtitle: z.string().optional(),
+      threat: z.string().optional(),
+      color: z.string().optional(),
+      durationMs: z.number().int().min(1200).max(15000).optional(),
+      sfx: z.string().optional()
+    })
+  ])
+  .optional()
+  .describe("Optional sci-fi arrival title card shown when transiting into this scene");
+
 export function registerSceneTools(server: McpServer, bridge: FoundryBridge, defaultUploadDir: string) {
   server.tool(
     "foundry_list_scenes",
@@ -61,6 +88,8 @@ export function registerSceneTools(server: McpServer, bridge: FoundryBridge, def
       playlistSoundId: z.string().optional().describe("Optional PlaylistSound ID inside playlistId"),
       journalId: z.string().optional().describe("Optional JournalEntry ID linked as the scene's Journal Notes"),
       journalEntryPageId: z.string().optional().describe("Optional JournalEntryPage ID opened by default for the scene's Journal Notes"),
+      initial: initialViewSchema,
+      arrivalBanner: arrivalBannerSchema,
       batch: z.string().optional().describe("Optional MCP provenance batch tag"),
       source: z.string().optional().describe("Optional MCP provenance source tag"),
       templateScene: z.string().optional().describe("Optional existing scene ID or name to copy base settings from")
@@ -173,6 +202,8 @@ export function registerSceneTools(server: McpServer, bridge: FoundryBridge, def
       playlistSoundId: z.string().optional(),
       journalId: z.string().optional(),
       journalEntryPageId: z.string().optional(),
+      initial: initialViewSchema,
+      arrivalBanner: arrivalBannerSchema,
       batch: z.string().optional(),
       source: z.string().optional(),
       folderPath: z.string().optional(),

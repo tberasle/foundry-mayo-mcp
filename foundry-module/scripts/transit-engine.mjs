@@ -1,6 +1,7 @@
 import { getFolderPath, MODULE_ID } from "./utils.mjs";
 import { recordSessionEvent } from "./session-logger.mjs";
 import { sensorApi } from "./sensor-engine.mjs";
+import { broadcastApi } from "./broadcast-engine.mjs";
 
 const SOCKET_CHANNEL = `module.${MODULE_ID}`;
 const IN_FLIGHT_ARRIVAL_SCENES = new Map();
@@ -324,6 +325,7 @@ async function executeTransitAsGM({
         dockedSurfaceSceneId: toScene.id
       });
       await toScene.activate();
+      broadcastApi.emitSceneArrivalBanner(toScene);
     } finally {
       endArrivalSuppression(toScene.id, toRegionId, placedTokenIds);
     }
@@ -383,6 +385,7 @@ async function executeTransitAsGM({
           // scene.activate() already pulls users to initialLevel
         }
       }
+      broadcastApi.emitSceneArrivalBanner(toScene);
     } finally {
       endArrivalSuppression(toScene.id, toRegionId, placedTokenIds);
     }
@@ -421,6 +424,7 @@ async function executeTransitAsGM({
         dockedSurfaceSceneId: null
       });
       await toScene.activate();
+      broadcastApi.emitSceneArrivalBanner(toScene);
     } finally {
       endArrivalSuppression(toScene.id, toRegionId, placedTokenIds);
     }

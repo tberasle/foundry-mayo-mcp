@@ -28,7 +28,9 @@
       "AutoRevealTaggedContactsName": "Auto-Reveal Tagged Stealth Contacts",
       "AutoRevealTaggedContactsHint": "Automatically unhide tokens explicitly flagged as stealth hazards/contacts when beaten by an Active Sensor Sweep or approached closely. Untagged GM-hidden tokens are never revealed.",
       "GmOnlySectorMovementName": "GM-Only Ship Movement on Sector Maps",
-      "GmOnlySectorMovementHint": "Prevent players from moving player ship tokens on Sector Star Chart (LY) scenes so the GM controls interstellar travel while players still share ship vision."
+      "GmOnlySectorMovementHint": "Prevent players from moving player ship tokens on Sector Star Chart (LY) scenes so the GM controls interstellar travel while players still share ship vision.",
+      "ShowArrivalBannersName": "Show Location Arrival Banners",
+      "ShowArrivalBannersHint": "Display a brief non-blocking sci-fi title banner when jumping to a new star system, orbit, or surface location."
     }
   }
 }

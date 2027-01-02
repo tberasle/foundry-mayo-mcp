@@ -33,7 +33,17 @@ export const journalHandlers = {
       };
       if (includeOwnership) out.ownership = j.ownership ?? null;
       if (includePages) {
-        out.pages = j.pages.map((p) => ({ id: p.id, name: p.name, type: p.type, sort: p.sort }));
+        out.pages = j.pages.map((p) => {
+          const pageOut = { id: p.id, name: p.name, type: p.type, sort: p.sort };
+          if (p.ownership && Object.keys(p.ownership).length > 0) {
+            const pageDefault = p.ownership.default;
+            if (pageDefault !== undefined && pageDefault !== -1) {
+              pageOut.gmOnly = pageDefault === 0;
+            }
+            if (includeOwnership) pageOut.ownership = p.ownership;
+          }
+          return pageOut;
+        });
       }
       return out;
     });
@@ -81,6 +91,9 @@ export const journalHandlers = {
           name: p.name,
           type: p.type
         };
+        if (p.ownership && Object.keys(p.ownership).length > 0) {
+          pageOut.ownership = p.ownership;
+        }
         if (includeContent) {
           pageOut.content =
             rawContent === null
@@ -135,14 +148,43 @@ export const journalHandlers = {
       folderId = folder?.id ?? null;
     }
 
-    const pageDocs = (pages ?? []).map((p, idx) => ({
-      name: p.name || `Page ${idx + 1}`,
-      type: p.type || "text",
-      ...(p.sort !== undefined ? { sort: Number(p.sort) } : {}),
-      ...(p.type === "image"
-        ? { src: p.src, image: { caption: p.caption ?? "" } }
-        : { text: { content: p.contentHtml ?? "", format: 1 } })
-    }));
+    const resolvePageOwnership = (p) => {
+      if (p.ownership && typeof p.ownership === "object") return p.ownership;
+      if (p.gmOnly !== undefined) return { default: p.gmOnly ? 0 : 2 };
+      return undefined;
+    };
+
+    const buildPagePayload = (p, idx) => {
+      const pageType = p.type || "text";
+      const pageOwnership = resolvePageOwnership(p);
+      const base = {
+        name: p.name || `Page ${idx + 1}`,
+        type: pageType,
+        ...(p.sort !== undefined ? { sort: Number(p.sort) } : {}),
+        ...(pageOwnership ? { ownership: pageOwnership } : {})
+      };
+      if (pageType === "image") {
+        return { ...base, src: p.src, image: { caption: p.caption ?? "" } };
+      }
+      if (pageType === "video") {
+        return {
+          ...base,
+          src: p.src,
+          video: {
+            controls: p.controls !== undefined ? Boolean(p.controls) : true,
+            loop: Boolean(p.loop ?? false),
+            autoplay: Boolean(p.autoplay ?? false),
+            ...(p.volume !== undefined ? { volume: Number(p.volume) } : {})
+          }
+        };
+      }
+      if (pageType === "pdf") {
+        return { ...base, src: p.src };
+      }
+      return { ...base, text: { content: p.contentHtml ?? "", format: 1 } };
+    };
+
+    const pageDocs = (pages ?? []).map(buildPagePayload);
 
     const created = await JournalEntry.create({
       name,
@@ -161,11 +203,29 @@ export const journalHandlers = {
     };
   },
 
-  "journals.upsert_page": async ({ journalId, pageId, pageName, contentHtml, type = "text", src, sort } = {}) => {
+  "journals.upsert_page": async ({
+    journalId,
+    pageId,
+    pageName,
+    contentHtml,
+    type = "text",
+    src,
+    caption,
+    sort,
+    ownership,
+    gmOnly
+  } = {}) => {
     const journal =
       game.journal.get(journalId) ??
       game.journal.find((e) => e.name.toLowerCase() === String(journalId).toLowerCase());
     if (!journal) throw new Error(`JournalEntry not found: "${journalId}"`);
+
+    const resolvedOwnership =
+      ownership && typeof ownership === "object"
+        ? ownership
+        : gmOnly !== undefined
+          ? { default: gmOnly ? 0 : 2 }
+          : undefined;
 
     let existing = pageId ? journal.pages.get(pageId) : null;
     if (!existing && pageName) {
@@ -177,20 +237,45 @@ export const journalHandlers = {
       if (pageName) update.name = pageName;
       if (contentHtml !== undefined) update["text.content"] = contentHtml;
       if (src !== undefined) update.src = src;
+      if (caption !== undefined) update["image.caption"] = String(caption);
       if (sort !== undefined) update.sort = Number(sort);
+      if (resolvedOwnership !== undefined) update.ownership = resolvedOwnership;
       await existing.update(update);
-      return { action: "updated", journalId: journal.id, pageId: existing.id, name: existing.name };
+      return {
+        action: "updated",
+        journalId: journal.id,
+        pageId: existing.id,
+        name: existing.name,
+        ...(resolvedOwnership !== undefined ? { ownership: resolvedOwnership } : {})
+      };
     }
 
-    const [created] = await journal.createEmbeddedDocuments("JournalEntryPage", [
-      {
-        name: pageName || "New Page",
-        type,
-        ...(sort !== undefined ? { sort: Number(sort) } : {}),
-        ...(type === "image" ? { src } : { text: { content: contentHtml ?? "", format: 1 } })
-      }
-    ]);
-    return { action: "created", journalId: journal.id, pageId: created.id, name: created.name };
+    const createDoc = {
+      name: pageName || "New Page",
+      type,
+      ...(sort !== undefined ? { sort: Number(sort) } : {}),
+      ...(resolvedOwnership !== undefined ? { ownership: resolvedOwnership } : {})
+    };
+    if (type === "image") {
+      createDoc.src = src;
+      if (caption !== undefined) createDoc.image = { caption: String(caption) };
+    } else if (type === "video") {
+      createDoc.src = src;
+      createDoc.video = { controls: true };
+    } else if (type === "pdf") {
+      createDoc.src = src;
+    } else {
+      createDoc.text = { content: contentHtml ?? "", format: 1 };
+    }
+
+    const [created] = await journal.createEmbeddedDocuments("JournalEntryPage", [createDoc]);
+    return {
+      action: "created",
+      journalId: journal.id,
+      pageId: created.id,
+      name: created.name,
+      ...(resolvedOwnership !== undefined ? { ownership: resolvedOwnership } : {})
+    };
   },
 
   "journals.update": async ({ journalId, name, folderPath, ownership } = {}) => {
@@ -233,11 +318,33 @@ export const journalHandlers = {
     return { deleted: true, id: journalId, name };
   },
 
-  "journals.show": async ({ journalId, pageId } = {}) => {
-    const j = game.journal.get(journalId);
+  "journals.show": async ({ journalId, pageId, users, force = true } = {}) => {
+    const j =
+      game.journal.get(journalId) ??
+      game.journal.find((e) => e.name.toLowerCase() === String(journalId).toLowerCase());
     if (!j) throw new Error(`JournalEntry "${journalId}" not found.`);
     const doc = pageId ? j.pages.get(pageId) ?? j : j;
-    await Journal.show(doc);
-    return { shown: true, journalId: j.id, pageId: pageId ?? null };
+    let resolvedUserIds;
+    if (Array.isArray(users) && users.length > 0) {
+      const matched = new Set();
+      for (const target of users) {
+        const q = String(target ?? "").trim().toLowerCase();
+        if (!q) continue;
+        for (const u of game.users?.contents ?? []) {
+          if (
+            u.id.toLowerCase() === q ||
+            String(u.name ?? "").toLowerCase() === q ||
+            String(u.character?.name ?? "").toLowerCase() === q ||
+            String(u.character?.id ?? "").toLowerCase() === q
+          ) {
+            matched.add(u.id);
+          }
+        }
+      }
+      resolvedUserIds = Array.from(matched);
+    }
+    const opts = { force: Boolean(force), ...(resolvedUserIds ? { users: resolvedUserIds } : {}) };
+    await Journal.show(doc, opts);
+    return { shown: true, journalId: j.id, pageId: pageId ?? null, ...(resolvedUserIds ? { users: resolvedUserIds } : {}) };
   }
 };

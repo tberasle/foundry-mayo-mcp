@@ -8,6 +8,28 @@ import {
   resolveSceneCoordinates
 } from "../utils.mjs";
 import { expandLightInputs, expandWallInputs } from "../formatters.mjs";
+import { normalizeArrivalBanner } from "../broadcast-engine.mjs";
+
+function resolveSceneInitialView(scene, initial) {
+  if (!initial || typeof initial !== "object") return null;
+  const hasXY = initial.x !== undefined && initial.x !== null && initial.y !== undefined && initial.y !== null;
+  let x = null;
+  let y = null;
+  if (hasXY) {
+    const rawX = Number(initial.x);
+    const rawY = Number(initial.y);
+    const mode =
+      initial.coordMode ??
+      (rawX >= 0 && rawX <= 1 && rawY >= 0 && rawY <= 1 ? "normalized" : "pixel");
+    const pos = resolveSceneCoordinates(scene, { x: rawX, y: rawY, coordMode: mode });
+    x = pos.x;
+    y = pos.y;
+  }
+  const rawScale = initial.scale !== undefined && initial.scale !== null ? Number(initial.scale) : null;
+  const scale = Number.isFinite(rawScale) && rawScale > 0 ? Math.min(Math.max(rawScale, 0.15), 3) : null;
+  if (x === null && y === null && scale === null) return null;
+  return { x, y, scale };
+}
 
 function getSceneBackground(scene) {
   if (scene.levels?.size) {
@@ -124,6 +146,10 @@ export const sceneHandlers = {
         colors: s.fog?.colors ? foundry.utils.deepClone(s.fog.colors) : null
       },
       spaceVision: s.flags?.[MODULE_ID]?.spaceVision ? foundry.utils.deepClone(s.flags[MODULE_ID].spaceVision) : null,
+      ...(s.flags?.[MODULE_ID]?.arrivalBanner
+        ? { arrivalBanner: foundry.utils.deepClone(s.flags[MODULE_ID].arrivalBanner) }
+        : {}),
+      ...(s.initial ? { initial: foundry.utils.deepClone(s.initial) } : {}),
       folder: s.folder ? getFolderPath(s.folder) : null,
       tokenCount: s.tokens.size,
       noteCount: s.notes.size,
@@ -195,6 +221,8 @@ export const sceneHandlers = {
     fogExploredColor,
     fogUnexploredColor,
     spaceVision,
+    arrivalBanner,
+    initial,
     darkness,
     globalLight,
     weather,
@@ -251,6 +279,10 @@ export const sceneHandlers = {
     if (spaceVision && typeof spaceVision === "object") {
       flags[MODULE_ID].spaceVision = spaceVision;
     }
+    if (arrivalBanner !== undefined && arrivalBanner !== false && arrivalBanner !== null) {
+      const normBanner = normalizeArrivalBanner(arrivalBanner, name);
+      if (normBanner) flags[MODULE_ID].arrivalBanner = normBanner;
+    }
 
     const sceneData = foundry.utils.mergeObject(
       baseData,
@@ -298,6 +330,14 @@ export const sceneHandlers = {
       const targetLevel = scene.levels.get(scene.initialLevel) ?? scene.levels.contents[0];
       if (targetLevel && targetLevel.background?.src !== background) {
         await targetLevel.update({ "background.src": background });
+      }
+    }
+
+    // Optional initial camera view (resolved after create so scene dimensions/padding are exact)
+    if (initial && typeof initial === "object") {
+      const resolvedInitial = resolveSceneInitialView(scene, initial);
+      if (resolvedInitial) {
+        await scene.update({ initial: resolvedInitial });
       }
     }
 
@@ -410,6 +450,22 @@ export const sceneHandlers = {
     if (payload.spaceVision !== undefined) {
       payload[`flags.${MODULE_ID}.spaceVision`] = payload.spaceVision;
       delete payload.spaceVision;
+    }
+    if (payload.arrivalBanner !== undefined) {
+      const normBanner =
+        payload.arrivalBanner === false || payload.arrivalBanner === null
+          ? null
+          : normalizeArrivalBanner(payload.arrivalBanner, payload.name ?? scene.name);
+      payload[`flags.${MODULE_ID}.arrivalBanner`] = normBanner;
+      delete payload.arrivalBanner;
+    }
+    if (payload.initial && typeof payload.initial === "object") {
+      const resolvedInitial = resolveSceneInitialView(scene, payload.initial);
+      if (resolvedInitial) {
+        payload.initial = resolvedInitial;
+      } else {
+        delete payload.initial;
+      }
     }
     if (payload.journalId !== undefined) {
       payload.journal = payload.journalId || null;

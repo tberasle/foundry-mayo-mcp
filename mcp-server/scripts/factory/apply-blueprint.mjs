@@ -911,6 +911,8 @@ export async function compileBlueprint(rawSpec, client, opts = {}) {
                   ...(s.darkness !== undefined ? { "environment.darknessLevel": s.darkness } : {}),
                   ...(s.globalLight !== undefined ? { "environment.globalLight.enabled": s.globalLight, "environment.globalLight.bright": s.globalLight } : {}),
                   ...(spaceVisionConfig ? { spaceVision: spaceVisionConfig } : {}),
+                  ...(s.initial && typeof s.initial === "object" ? { initial: s.initial } : {}),
+                  ...(s.arrivalBanner !== undefined ? { arrivalBanner: s.arrivalBanner } : {}),
                   ...sectorFogOpts,
                   weather: s.weather ?? "",
                   ...(s.updates ?? {})
@@ -997,6 +999,8 @@ export async function compileBlueprint(rawSpec, client, opts = {}) {
             ...sectorFogOpts,
             ...(s.darkness !== undefined ? { darkness: s.darkness } : {}),
             ...(s.globalLight !== undefined ? { globalLight: s.globalLight } : {}),
+            ...(s.initial && typeof s.initial === "object" ? { initial: s.initial } : {}),
+            ...(s.arrivalBanner && typeof s.arrivalBanner === "object" ? { arrivalBanner: s.arrivalBanner } : {}),
             weather: s.weather ?? "",
             folderPath: s.folderPath,
             batch: spec.batch,
@@ -1439,7 +1443,10 @@ export async function compileBlueprint(rawSpec, client, opts = {}) {
             type: p.type ?? "text",
             contentHtml: p.content ? renderHtmlWithRefs(p.content, resolved, allowForward) : "",
             ...(src ? { src } : {}),
-            ...(p.caption ? { caption: p.caption } : {})
+            ...(p.caption ? { caption: p.caption } : {}),
+            ...(p.sort !== undefined ? { sort: p.sort } : {}),
+            ...(p.ownership !== undefined ? { ownership: p.ownership } : {}),
+            ...(p.gmOnly !== undefined ? { gmOnly: p.gmOnly } : {})
           };
         });
 
@@ -1450,7 +1457,12 @@ export async function compileBlueprint(rawSpec, client, opts = {}) {
               journalId: existingJ.id,
               pageName: p.name,
               type: p.type,
-              ...(p.type === "image" ? { src: p.src } : { contentHtml: p.contentHtml })
+              ...(p.type === "image" || p.type === "video" || p.type === "pdf"
+                ? { src: p.src, ...(p.caption ? { caption: p.caption } : {}) }
+                : { contentHtml: p.contentHtml }),
+              ...(p.sort !== undefined ? { sort: p.sort } : {}),
+              ...(p.ownership !== undefined ? { ownership: p.ownership } : {}),
+              ...(p.gmOnly !== undefined ? { gmOnly: p.gmOnly } : {})
             });
           }
           const desiredOwnership = j.ownership ?? { default: j.gmOnly === false ? 2 : 0 };

@@ -11,6 +11,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { getImageDimensions } from "../../../dist/image-utils.js";
+import { lintFoundryMarkdown } from "../../../dist/markdown.js";
 import {
   findRepoRoot,
   LIGHT_PRESET_SPECS,
@@ -55,6 +56,23 @@ function pointToSegmentDist(px, py, x1, y1, x2, y2) {
   const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
   return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
 }
+
+const VALID_JOURNAL_PAGE_TYPES = new Set(["text", "image", "video", "pdf"]);
+const DEFAULT_INITIAL_SCALE_BY_TIER = Object.freeze({
+  S: 0.9,
+  M: 0.75,
+  L: 0.6,
+  XL: 0.5
+});
+const ROLE_BANNER_THREAT = Object.freeze({
+  system: "STAR SYSTEM",
+  orbit: "ORBITAL APPROACH",
+  surface: "SURFACE LANDING",
+  station: "STATION SECTOR",
+  interior: "INTERIOR ZONE",
+  "ship-deck": "BOARDING DECK",
+  "sector-chart": "SECTOR CHART"
+});
 
 const NON_OPAQUE_WALL_TYPES = new Set(["window", "terrain-canopy"]);
 
@@ -1233,6 +1251,60 @@ export function normalizeBlueprint(rawSpec, options = {}) {
       sounds,
       ...(s.spaceVision && typeof s.spaceVision === "object" ? { spaceVision: { ...s.spaceVision } } : {}),
       ...(s.mawPortal ? { mawPortal: { ...s.mawPortal } } : {}),
+      ...(s.initial === false
+        ? { initial: false }
+        : s.initial && typeof s.initial === "object"
+          ? {
+              initial: {
+                coordMode: "normalized",
+                ...s.initial
+              }
+            }
+          : !isSpaceRole && s.startArea && isFiniteNum(s.startArea.x) && isFiniteNum(s.startArea.y)
+            ? {
+                initial: {
+                  x: s.startArea.x,
+                  y: s.startArea.y,
+                  scale: DEFAULT_INITIAL_SCALE_BY_TIER[s.tier] ?? 0.7,
+                  coordMode: "normalized"
+                }
+              }
+            : {}),
+      ...(s.arrivalBanner === false
+        ? { arrivalBanner: false }
+        : typeof s.arrivalBanner === "string"
+          ? {
+              arrivalBanner: {
+                title: s.name || s.key,
+                subtitle: s.arrivalBanner.trim(),
+                threat: ROLE_BANNER_THREAT[s.role] ?? "",
+                color: "#38bdf8"
+              }
+            }
+          : s.arrivalBanner && typeof s.arrivalBanner === "object"
+            ? {
+                arrivalBanner: {
+                  title: s.name || s.key,
+                  threat: ROLE_BANNER_THREAT[s.role] ?? "",
+                  color: "#38bdf8",
+                  ...s.arrivalBanner
+                }
+              }
+            : s.name
+              ? {
+                  arrivalBanner: {
+                    title: s.name,
+                    subtitle:
+                      s.role === "system"
+                        ? String(raw.starClass ?? "").trim()
+                        : s.planet
+                          ? `${name || slug} System`
+                          : String(name || "").trim(),
+                    threat: ROLE_BANNER_THREAT[s.role] ?? "",
+                    color: "#38bdf8"
+                  }
+                }
+              : {}),
       updates: s.updates && typeof s.updates === "object" ? s.updates : {}
     };
     return outScene;
@@ -1811,6 +1883,29 @@ export function validateBlueprint(rawSpec, options = {}) {
       checkNormCoord(scene.startArea.x, `${slabel}.startArea.x`, errors);
       checkNormCoord(scene.startArea.y, `${slabel}.startArea.y`, errors);
     }
+    if (scene.initial && typeof scene.initial === "object") {
+      const iMode = scene.initial.coordMode ?? "normalized";
+      if (iMode === "normalized") {
+        if (scene.initial.x !== undefined) checkNormCoord(scene.initial.x, `${slabel}.initial.x`, errors);
+        if (scene.initial.y !== undefined) checkNormCoord(scene.initial.y, `${slabel}.initial.y`, errors);
+      }
+      if (
+        scene.initial.scale !== undefined &&
+        (!isFiniteNum(scene.initial.scale) || scene.initial.scale < 0.15 || scene.initial.scale > 3)
+      ) {
+        errors.push(`${slabel}.initial.scale: expected number in [0.15, 3], got ${scene.initial.scale}.`);
+      }
+    }
+    if (scene.arrivalBanner && typeof scene.arrivalBanner === "object") {
+      if (
+        scene.arrivalBanner.durationMs !== undefined &&
+        (!isFiniteNum(scene.arrivalBanner.durationMs) ||
+          scene.arrivalBanner.durationMs < 1200 ||
+          scene.arrivalBanner.durationMs > 15000)
+      ) {
+        errors.push(`${slabel}.arrivalBanner.durationMs: expected number in [1200, 15000].`);
+      }
+    }
 
     // Maw Portal marker coords (optional)
     if (scene.mawPortal) {
@@ -2010,7 +2105,12 @@ export function validateBlueprint(rawSpec, options = {}) {
         checkNormCoord(n.x, `${slabel}.notes[${i}].x`, errors);
         checkNormCoord(n.y, `${slabel}.notes[${i}].y`, errors);
       }
-      if (n.description) checkInlineRefs(n.description, `${slabel}.notes[${i}].description`);
+      if (n.description) {
+        checkInlineRefs(n.description, `${slabel}.notes[${i}].description`);
+        const mdLint = lintFoundryMarkdown(n.description);
+        for (const e of mdLint.errors) errors.push(`${slabel}.notes[${i}].description: ${e}`);
+        for (const w of mdLint.warnings) warnings.push(`${slabel}.notes[${i}].description: ${w}`);
+      }
     }
     totalNotes += scene.notes.length;
 
@@ -2155,7 +2255,18 @@ export function validateBlueprint(rawSpec, options = {}) {
     if (!j.name) errors.push(`journal "${j.key}": name is required.`);
     for (const [i, pg] of j.pages.entries()) {
       if (!pg?.name) errors.push(`journal "${j.key}".pages[${i}]: name is required.`);
-      if (pg?.content) checkInlineRefs(pg.content, `journal "${j.key}".pages[${i}].content`);
+      const pType = pg?.type ?? "text";
+      if (!VALID_JOURNAL_PAGE_TYPES.has(pType)) {
+        errors.push(
+          `journal "${j.key}".pages[${i}].type: invalid type "${pType}". Valid: ${Array.from(VALID_JOURNAL_PAGE_TYPES).join(", ")}.`
+        );
+      }
+      if (pg?.content) {
+        checkInlineRefs(pg.content, `journal "${j.key}".pages[${i}].content`);
+        const mdLint = lintFoundryMarkdown(pg.content);
+        for (const e of mdLint.errors) errors.push(`journal "${j.key}".pages[${i}].content: ${e}`);
+        for (const w of mdLint.warnings) warnings.push(`journal "${j.key}".pages[${i}].content: ${w}`);
+      }
     }
   }
 
