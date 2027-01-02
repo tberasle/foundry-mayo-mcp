@@ -99,6 +99,7 @@ Deterministic, campaign-agnostic Node CLI scripts under `mcp-server/scripts/` ta
 | `mcp-server/scripts/factory/audit-world.mjs` | Read-only Phase 5 world hygiene sweep (broken `@UUID` links, broken Region teleports, `navigation: true` scenes, empty folders, duplicate journal pages, stale `verse-atlas.json`/manifest IDs, local graph/sector validators) |
 | `mcp-server/scripts/factory/audit-sector.mjs` | Read-only sector post-processing audit & compact corpus extractor (star↔manifest sync, leaked draft star IDs, duplicate custom NPCs, missing `@UUID` cross-links, spoiler leaks, graph/atlas drift, live traversal checks, UUID cheat-sheet) |
 | `mcp-server/scripts/factory/apply-sector-postprocess.mjs` | Deterministic, idempotent sector post-processing applier (`--dry-run` / live for GM-only Quest & Arc Compendium + `quest-compendium.md` mirror, journal pages with `{{QUEST_COMPENDIUM_UUID}}`, map notes, region links/deletes, scene/actor/RollTable updates, `sector.json` patch + rollback, `campaign-graph.json` sync) |
+| `mcp-server/scripts/factory/backfill-immersion.mjs` | Non-destructive Wave 1/2 backfill CLI (`--dry-run` / live, `--system`, `--sector`, `--only initial,banners,shelters`, `--skip-existing`) adding `scene.initial`, `arrivalBanner`, and idempotent auto `indoor-shelter` regions to existing deployed scenes without touching walls/lights/tokens/journals |
 
 Run unit tests with:
 ```powershell

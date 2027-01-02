@@ -20,6 +20,7 @@ import { flushSessionLogNow } from "../../foundry-module/scripts/session-logger.
 import { normalizeBlueprint, validateBlueprint } from "./factory/lib/schema.mjs";
 import { compileBlueprint } from "./factory/apply-blueprint.mjs";
 import { buildSceneOverlayPayload, buildReviewDocs } from "./factory/build-review.mjs";
+import { buildBackfillPlan, applyBackfillPlan } from "./factory/backfill-immersion.mjs";
 
 function makeTempDir(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -567,6 +568,113 @@ test("3. Content Factory auto-derives indoor-shelter polygons, validates cueTags
 
     const tokCall = calls.find((c) => c.action === "tokens.place");
     assert.equal(tokCall.params.tokens[0].cueTag, "ambush");
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("4. backfill-immersion.mjs plans and non-destructively applies initial camera, arrivalBanner, and idempotent shelters", async () => {
+  const tmpDir = makeTempDir("mayo-backfill-");
+  try {
+    const sysDir = path.join(tmpDir, "campaign-notes", "systems");
+    const slugDir = path.join(sysDir, "alpha");
+    const secDir = path.join(tmpDir, "campaign-notes", "sectors", "s99-test");
+    fs.mkdirSync(slugDir, { recursive: true });
+    fs.mkdirSync(secDir, { recursive: true });
+
+    const mapFile = path.join(tmpDir, "pad.png");
+    writeValidPng(mapFile, 1200, 1200);
+
+    fs.writeFileSync(
+      path.join(sysDir, "alpha.json"),
+      JSON.stringify({
+        systemName: "Alpha",
+        slug: "alpha",
+        batch: "system-alpha",
+        starClass: "G-Type",
+        scenes: [
+          { key: "sys", id: "sc_sys", name: "Alpha — System", role: "system", tier: "SPACE-SYSTEM" },
+          { key: "pad", id: "sc_pad", name: "Alpha — Pad", role: "surface", tier: "M", planet: "Alpha-1", startAreaNormalized: { x: 0.15, y: 0.5 } }
+        ]
+      })
+    );
+    fs.writeFileSync(
+      path.join(slugDir, "system-spec.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        kind: "star-system",
+        name: "Alpha",
+        slug: "alpha",
+        starClass: "G-Type",
+        scenes: [
+          { key: "sys", name: "Alpha — System", role: "system", tier: "SPACE-SYSTEM", localMapPath: mapFile },
+          {
+            key: "pad",
+            name: "Alpha — Pad",
+            role: "surface",
+            tier: "M",
+            planet: "Alpha-1",
+            localMapPath: mapFile,
+            globalLight: true,
+            weather: "rain",
+            startArea: { x: 0.15, y: 0.5 },
+            polylines: [{ points: [[0.3, 0.3], [0.7, 0.3], [0.7, 0.7], [0.3, 0.7], [0.3, 0.3]] }]
+          }
+        ]
+      })
+    );
+    fs.writeFileSync(
+      path.join(secDir, "sector.json"),
+      JSON.stringify({
+        sectorCode: "S99",
+        sectorName: "Test Sector",
+        slug: "s99-test",
+        foundry: { sceneId: "sc_sec" }
+      })
+    );
+
+    const plan = buildBackfillPlan({ repoRoot: tmpDir });
+    assert.equal(plan.summary.systemsScanned, 1);
+    assert.equal(plan.summary.sectorsScanned, 1);
+    assert.equal(plan.summary.scenesPlanned, 3);
+    assert.equal(plan.summary.initialUpdates, 1);
+    assert.equal(plan.summary.bannerUpdates, 3);
+    assert.equal(plan.summary.shelterRegions, 1);
+
+    // Live apply with mock client (strictly minimal scenes.update + shelter region)
+    const calls = [];
+    let hasShelterNow = false;
+    const mockClient = {
+      request: async (action, params) => {
+        calls.push({ action, params });
+        if (action === "regions.list") {
+          return { regions: hasShelterNow ? [{ id: "r_1", name: "Indoor Shelter 1", regionRole: "indoor-shelter" }] : [] };
+        }
+        if (action === "regions.create") {
+          hasShelterNow = true;
+          return { region: { id: "r_1" } };
+        }
+        return { ok: true };
+      }
+    };
+
+    const res1 = await applyBackfillPlan(plan, mockClient, { dryRun: false });
+    assert.equal(res1.ok, true);
+    assert.equal(res1.scenesUpdated, 3);
+    assert.equal(res1.initialApplied, 1);
+    assert.equal(res1.bannersApplied, 3);
+    assert.equal(res1.sheltersCreated, 1);
+
+    // Verify scenes.update payload ONLY contains initial / arrivalBanner (never walls/tokens/lights/weather)
+    for (const c of calls.filter((x) => x.action === "scenes.update")) {
+      const keys = Object.keys(c.params.updates);
+      assert.equal(keys.every((k) => k === "initial" || k === "arrivalBanner"), true);
+    }
+
+    // Second run is idempotent on shelters (does not duplicate!)
+    const res2 = await applyBackfillPlan(plan, mockClient, { dryRun: false });
+    assert.equal(res2.sheltersCreated, 0);
+    assert.equal(res2.skippedExisting, 1);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
