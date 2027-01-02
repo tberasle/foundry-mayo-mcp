@@ -31,7 +31,8 @@ export function registerTokenTools(server: McpServer, bridge: FoundryBridge) {
             hidden: z.boolean().optional().describe("Start hidden from players (default false)"),
             disposition: z.number().int().min(-1).max(1).optional().describe("-1=hostile, 0=neutral, 1=friendly"),
             elevation: z.number().optional(),
-            rotation: z.number().optional()
+            rotation: z.number().optional(),
+            cueTag: z.string().optional().describe("Optional stable tag for Scene Cues / story-trigger reveal targeting")
           })
         )
         .min(1)

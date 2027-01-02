@@ -56,7 +56,7 @@ function hasGraphPatch(graph) {
 }
 
 const FOLDER_TYPES_DEFAULT = ["Scene", "JournalEntry", "Actor"];
-const DETAIL_SUBSTEPS = new Set(["walls", "lights", "tokens", "notes", "sounds"]);
+const DETAIL_SUBSTEPS = new Set(["walls", "lights", "tokens", "notes", "sounds", "regions", "cues"]);
 const VALID_ONLY_TOKENS = new Set([
   "folders",
   "scenes",
@@ -65,6 +65,8 @@ const VALID_ONLY_TOKENS = new Set([
   "tokens",
   "notes",
   "sounds",
+  "regions",
+  "cues",
   "loot",
   "actors",
   "rollTables",
@@ -537,6 +539,12 @@ function buildDryRunPlan(spec, repoRoot, { sync = false, onlyFilter = null, exis
       }
       if (shouldRunSceneDetailSubstep(onlyFilter, "sounds") && s.sounds.length > 0) {
         push("scene-detail", "scenes.sounds", `addSounds on "${s.name}" (${s.sounds.length} loop(s))`);
+      }
+      if (shouldRunSceneDetailSubstep(onlyFilter, "regions") && (s.regions ?? []).length > 0) {
+        push("scene-detail", "regions.create", `Create ${s.regions.length} story/environment region(s) on "${s.name}"`);
+      }
+      if (shouldRunSceneDetailSubstep(onlyFilter, "cues") && (s.cues ?? []).length > 0) {
+        push("scene-detail", "cues.manage", `Configure ${s.cues.length} Scene Cue(s) on "${s.name}"`);
       }
     }
   }
@@ -1542,6 +1550,8 @@ export async function compileBlueprint(rawSpec, client, opts = {}) {
         const doTokens = shouldRunSceneDetailSubstep(onlyFilter, "tokens");
         const doNotes = shouldRunSceneDetailSubstep(onlyFilter, "notes");
         const doSounds = shouldRunSceneDetailSubstep(onlyFilter, "sounds");
+        const doRegions = shouldRunSceneDetailSubstep(onlyFilter, "regions");
+        const doCues = shouldRunSceneDetailSubstep(onlyFilter, "cues");
 
         // In sync mode on an existing scene, do one shared walls_lights list lookup first
         const wl =
@@ -1657,7 +1667,8 @@ export async function compileBlueprint(rawSpec, client, opts = {}) {
                 ...(t.hidden !== undefined ? { hidden: t.hidden } : {}),
                 ...(t.disposition !== undefined ? { disposition: t.disposition } : {}),
                 ...(t.elevation !== undefined ? { elevation: t.elevation } : {}),
-                ...(t.rotation !== undefined ? { rotation: t.rotation } : {})
+                ...(t.rotation !== undefined ? { rotation: t.rotation } : {}),
+                ...(t.cueTag ? { cueTag: t.cueTag } : {})
               };
             });
             const tokRes = await client.request("tokens.place", {
@@ -1842,7 +1853,8 @@ export async function compileBlueprint(rawSpec, client, opts = {}) {
                 ...(snd.repeat !== undefined ? { repeat: snd.repeat } : {}),
                 ...(snd.hidden !== undefined ? { hidden: snd.hidden } : {}),
                 ...(snd.darkness ? { darkness: snd.darkness } : {}),
-                ...(snd.effects ? { effects: snd.effects } : {})
+                ...(snd.effects ? { effects: snd.effects } : {}),
+                ...(snd.cueTag ? { cueTag: snd.cueTag } : {})
               }))
             });
             meta.sounds = sndRes?.createdCount ?? sndRes?.sounds?.length ?? s.sounds.length;
@@ -1851,7 +1863,73 @@ export async function compileBlueprint(rawSpec, client, opts = {}) {
           }
         };
 
-        await Promise.all([runWalls(), runLights(), runTokens(), runNotes(), runSounds()]);
+        const runRegions = async () => {
+          if (!doRegions) return;
+          const sceneRegions = Array.isArray(s.regions) ? s.regions : [];
+          if (sceneRegions.length === 0 && !(meta.regions > 0) && !onlyFilter?.stages?.has("regions")) return;
+          if (isImportedExisting && sceneRegions.length === 0) return;
+          if (isExistingScene) {
+            const rl = await client.request("regions.list", { sceneId });
+            const staleIds = (rl?.regions ?? [])
+              .filter((r) => Boolean(r.regionRole) && !r.transit)
+              .map((r) => r.id);
+            if (staleIds.length > 0) {
+              await client.request("regions.delete", { sceneId, regionIds: staleIds });
+            }
+          }
+          let createdRegions = 0;
+          for (const reg of sceneRegions) {
+            const preparedPreset = reg.preset
+              ? {
+                  ...reg.preset,
+                  ...(reg.preset.gmWhisper ? { gmWhisper: renderHtmlWithRefs(reg.preset.gmWhisper, resolved) } : {}),
+                  ...(reg.preset.playerText ? { playerText: renderHtmlWithRefs(reg.preset.playerText, resolved) } : {})
+                }
+              : undefined;
+            await client.request("regions.create", {
+              sceneId,
+              name: reg.name,
+              ...(reg.color ? { color: reg.color } : {}),
+              visibility: reg.visibility ?? 0,
+              shapes: reg.shapes,
+              ...(preparedPreset ? { preset: preparedPreset } : {}),
+              ...(reg.regionTag ? { regionTag: reg.regionTag } : {}),
+              ...(reg.cueTag ? { cueTag: reg.cueTag } : {}),
+              ...(Array.isArray(reg.behaviors) && reg.behaviors.length > 0 ? { behaviors: reg.behaviors } : {}),
+              batch: spec.batch,
+              source: spec.source
+            });
+            createdRegions += 1;
+          }
+          meta.regions = createdRegions;
+        };
+
+        const runCues = async () => {
+          if (!doCues) return;
+          const sceneCues = Array.isArray(s.cues) ? s.cues : [];
+          if (sceneCues.length === 0) return;
+          const preparedCues = sceneCues.map((c) => ({
+            ...c,
+            ...(c.gmWhisper ? { gmWhisper: renderHtmlWithRefs(c.gmWhisper, resolved) } : {}),
+            ...(c.transmission
+              ? {
+                  transmission: {
+                    ...c.transmission,
+                    ...(c.transmission.body ? { bodyHtml: renderHtmlWithRefs(c.transmission.body, resolved) } : {})
+                  }
+                }
+              : {})
+          }));
+          await client.request("cues.manage", {
+            operation: "upsert",
+            sceneId,
+            replace: true,
+            cues: preparedCues
+          });
+          meta.cues = preparedCues.length;
+        };
+
+        await Promise.all([runWalls(), runLights(), runTokens(), runNotes(), runSounds(), runRegions(), runCues()]);
       });
     }
 

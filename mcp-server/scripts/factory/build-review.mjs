@@ -210,6 +210,33 @@ function renderSceneBody(scene, spec, registry, repoRoot, { embedImagePath, incl
     }
   }
 
+  // Optional Reactive Regions & Scene State Cues (Wave 2)
+  if ((scene.regions?.length ?? 0) > 0 || (scene.cues?.length ?? 0) > 0) {
+    lines.push("## Reactive Regions & Scene Cues");
+    if ((scene.regions?.length ?? 0) > 0) {
+      for (const reg of scene.regions) {
+        const pType = reg.preset?.type ?? "custom";
+        const tag = reg.regionTag || reg.cueTag ? ` [tag: \`${reg.regionTag || reg.cueTag}\`]` : "";
+        const autoNote = reg.autoDerived ? " *(auto-derived from closed walls)*" : "";
+        lines.push(`- **Region — ${reg.name}** (\`${pType}\`)${tag}${autoNote}`);
+      }
+    }
+    if ((scene.cues?.length ?? 0) > 0) {
+      for (const cue of scene.cues) {
+        const parts = [];
+        if (cue.darkness !== undefined) parts.push(`darkness=${cue.darkness}`);
+        if (cue.lights?.length) parts.push(`${cue.lights.length} light rule(s)`);
+        if (cue.doors?.length) parts.push(`${cue.doors.length} door rule(s)`);
+        if (cue.tokens?.length) parts.push(`${cue.tokens.length} token rule(s)`);
+        if (cue.playlistTrack) parts.push(`music="${cue.playlistTrack}"`);
+        lines.push(
+          `- **Cue — ${cue.label || cue.key}** (\`${cue.key}\`): ${parts.join(", ") || "narrative trigger"}${cue.description ? ` — ${cue.description}` : ""}`
+        );
+      }
+    }
+    lines.push("", "---", "");
+  }
+
   // Start Area & Traversal
   const touchingLinks = spec.links.filter(
     (l) => l.fromSceneKey === scene.key || l.toSceneKey === scene.key
@@ -396,6 +423,25 @@ export function buildSceneOverlayPayload(scene, spec, repoRoot) {
       color: spec.sector.mawPortalLink.color || "#f59e0b",
       zone: spec.sector.mawPortalLink.fromZone
     });
+  }
+  const PRESET_OVERLAY_COLORS = {
+    "story-trigger": "#a855f7",
+    "hazard-zone": "#ef4444",
+    "indoor-shelter": "#22c55e",
+    "console-switch": "#06b6d4",
+    "level-link": "#f59e0b"
+  };
+  for (const reg of scene.regions ?? []) {
+    const pType = reg?.preset?.type ?? "";
+    const color = reg?.color || PRESET_OVERLAY_COLORS[pType] || "#a855f7";
+    for (const sh of reg?.shapes ?? []) {
+      regions.push({
+        label: reg.name || pType || "Region",
+        color,
+        dashed: true,
+        zone: sh
+      });
+    }
   }
 
   const lights = (scene.lights ?? []).map((l) => {

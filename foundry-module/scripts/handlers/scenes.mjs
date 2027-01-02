@@ -546,7 +546,8 @@ export const sceneHandlers = {
             ds: w.ds,
             move: w.move,
             sight: w.sight,
-            light: w.light
+            light: w.light,
+            ...(w.flags?.[MODULE_ID]?.cueTag ? { cueTag: w.flags[MODULE_ID].cueTag } : {})
           }));
           out.walls = f === "doors" ? wallArr.filter((w) => (w.door ?? 0) > 0) : wallArr;
         }
@@ -560,7 +561,9 @@ export const sceneHandlers = {
             color: l.config?.color,
             alpha: l.config?.alpha,
             attenuation: l.config?.attenuation,
-            luminosity: l.config?.luminosity
+            luminosity: l.config?.luminosity,
+            ...(l.hidden ? { hidden: true } : {}),
+            ...(l.flags?.[MODULE_ID]?.cueTag ? { cueTag: l.flags[MODULE_ID].cueTag } : {})
           }));
         }
         return out;
@@ -572,29 +575,11 @@ export const sceneHandlers = {
           defaultCoordMode: coordMode,
           resolvePoint: (pt) => resolveSceneCoordinates(scene, pt)
         }).map((d) => attachInitialLevels(scene, globalThis.CONFIG?.Wall?.documentClass, d));
-        const lightDocs = (lights ?? []).map((l) => {
-          const expanded = expandLightPreset(l);
-          const pos = resolveSceneCoordinates(scene, {
-            x: expanded.x,
-            y: expanded.y,
-            coordMode: expanded.coordMode ?? coordMode
-          });
-          return attachInitialLevels(scene, globalThis.CONFIG?.AmbientLight?.documentClass, {
-            x: pos.x,
-            y: pos.y,
-            hidden: Boolean(expanded.hidden),
-            config: {
-              bright: expanded.bright ?? 20,
-              dim: expanded.dim ?? 40,
-              color: expanded.color ?? "#ffffff",
-              alpha: expanded.alpha ?? 0.25,
-              angle: expanded.angle ?? 360,
-              attenuation: expanded.attenuation ?? 0.5,
-              luminosity: expanded.luminosity ?? 0.5,
-              animation: expanded.animation ?? { type: null, speed: 5, intensity: 5 }
-            }
-          });
-        });
+        const lightDocs = expandLightInputs({
+          lights,
+          defaultCoordMode: coordMode,
+          resolvePoint: (pt) => resolveSceneCoordinates(scene, pt)
+        }).map((d) => attachInitialLevels(scene, globalThis.CONFIG?.AmbientLight?.documentClass, d));
         const [createdWalls, createdLights] = await Promise.all([
           wallDocs.length > 0 ? scene.createEmbeddedDocuments("Wall", wallDocs) : [],
           lightDocs.length > 0 ? scene.createEmbeddedDocuments("AmbientLight", lightDocs) : []
@@ -683,7 +668,8 @@ export const sceneHandlers = {
       hidden: snd.hidden,
       darkness: snd.darkness ? foundry.utils.deepClone(snd.darkness) : undefined,
       mcpGenerated: Boolean(snd.flags?.["foundry-mayo-mcp"]?.generated),
-      batch: snd.flags?.["foundry-mayo-mcp"]?.batch ?? null
+      batch: snd.flags?.["foundry-mayo-mcp"]?.batch ?? null,
+      ...(snd.flags?.["foundry-mayo-mcp"]?.cueTag ? { cueTag: snd.flags["foundry-mayo-mcp"].cueTag } : {})
     });
 
     switch (operation) {
@@ -718,7 +704,11 @@ export const sceneHandlers = {
             ...(s.darkness && typeof s.darkness === "object" ? { darkness: s.darkness } : {}),
             ...(s.effects && typeof s.effects === "object" ? { effects: s.effects } : {}),
             ...(Array.isArray(s.levels) ? { levels: s.levels } : {}),
-            flags: mcpGeneratedFlags({ batch: s.batch ?? batch, source: s.source ?? source ?? "ambient-sound" })
+            flags: (() => {
+              const f = mcpGeneratedFlags({ batch: s.batch ?? batch, source: s.source ?? source ?? "ambient-sound" });
+              if (s.cueTag) f[MODULE_ID].cueTag = String(s.cueTag);
+              return f;
+            })()
           });
         });
         const created = await scene.createEmbeddedDocuments("AmbientSound", docs);

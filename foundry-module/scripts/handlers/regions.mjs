@@ -1,4 +1,5 @@
 import { getSceneImageRect, mcpGeneratedFlags, MODULE_ID, resolveScene, resolveSceneCoordinates } from "../utils.mjs";
+import { buildRegionPresetPayload } from "../region-engine.mjs";
 
 /**
  * Converts a user-friendly shape descriptor (normalized, grid, or pixel) into a Foundry v14 Region ShapeData object.
@@ -124,6 +125,9 @@ function summarizeRegion(region) {
     visibility: region.visibility,
     levels: region.levels ? Array.from(region.levels) : undefined,
     transit: region.flags?.[MODULE_ID]?.transit ?? null,
+    regionRole: region.flags?.[MODULE_ID]?.regionRole ?? null,
+    regionTag: region.flags?.[MODULE_ID]?.regionTag ?? region.flags?.[MODULE_ID]?.cueTag ?? null,
+    triggered: region.flags?.[MODULE_ID]?.triggered ?? undefined,
     shapes: (region.shapes ?? []).map((s) => (s.toObject ? s.toObject() : s)),
     behaviors: (region.behaviors?.contents ?? []).map((b) => ({
       id: b.id,
@@ -148,10 +152,13 @@ export const regionHandlers = {
   "regions.create": async ({
     sceneId,
     name,
-    color = "#38bdf8",
+    color,
     visibility = 0,
     shapes = [],
     behaviors = [],
+    preset,
+    regionTag,
+    cueTag,
     levels,
     batch,
     source
@@ -163,13 +170,25 @@ export const regionHandlers = {
     const scene = resolveScene(sceneId);
     const builtShapes = shapes.map((s) => buildRegionShape(scene, s));
 
+    const presetBuilt = preset
+      ? buildRegionPresetPayload(preset, { scene, name })
+      : { behaviors: [], flags: {}, color: null };
+
+    const mergedFlags = mcpGeneratedFlags({ batch, source: source ?? (preset ? `region-${preset.type ?? preset.preset}` : "region") });
+    Object.assign(mergedFlags[MODULE_ID], presetBuilt.flags);
+    const resolvedTag = regionTag || cueTag;
+    if (resolvedTag) {
+      mergedFlags[MODULE_ID].regionTag = String(resolvedTag);
+      mergedFlags[MODULE_ID].cueTag = String(resolvedTag);
+    }
+
     const regionData = {
       name,
-      color,
+      color: color || presetBuilt.color || "#38bdf8",
       visibility,
       shapes: builtShapes,
-      behaviors,
-      flags: mcpGeneratedFlags({ batch, source: source ?? "region" })
+      behaviors: [...presetBuilt.behaviors, ...(Array.isArray(behaviors) ? behaviors : [])],
+      flags: mergedFlags
     };
 
     if (Array.isArray(levels) && levels.length > 0) {

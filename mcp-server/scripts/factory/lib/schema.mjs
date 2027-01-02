@@ -58,6 +58,8 @@ function pointToSegmentDist(px, py, x1, y1, x2, y2) {
 }
 
 const VALID_JOURNAL_PAGE_TYPES = new Set(["text", "image", "video", "pdf"]);
+const VALID_REGION_PRESETS = new Set(["story-trigger", "hazard-zone", "indoor-shelter", "console-switch", "level-link"]);
+const VALID_DOOR_STATES = new Set(["closed", "open", "locked", 0, 1, 2]);
 const DEFAULT_INITIAL_SCALE_BY_TIER = Object.freeze({
   S: 0.9,
   M: 0.75,
@@ -410,14 +412,14 @@ function expandPolylineOpenings(pl, plIdx, sceneKey, errors) {
     const tEnd = Math.max(bestT0, bestT1);
     const pStart = bestT0 <= bestT1 ? fromPt : toPt;
     const pEnd = bestT0 <= bestT1 ? toPt : fromPt;
-    segs[bestIdx].openings.push({ type: opType, tStart, tEnd, pStart, pEnd });
+    segs[bestIdx].openings.push({ type: opType, cueTag: op.cueTag, tStart, tEnd, pStart, pEnd });
   }
 
   // Emit flat typed micro-segments
   const typedSegs = [];
   for (const seg of segs) {
     if (seg.openings.length === 0) {
-      typedSegs.push({ type: baseType, a: seg.a, b: seg.b });
+      typedSegs.push({ type: baseType, cueTag: pl.cueTag, a: seg.a, b: seg.b });
       continue;
     }
     const sorted = [...seg.openings].sort((x, y) => x.tStart - y.tStart);
@@ -438,33 +440,97 @@ function expandPolylineOpenings(pl, plIdx, sceneKey, errors) {
       if (clampedStart > cursorT + 1e-4) {
         const sPt = lerp(clampedStart);
         if (!ptsEqual(cursorPt, sPt)) {
-          typedSegs.push({ type: baseType, a: cursorPt, b: sPt });
+          typedSegs.push({ type: baseType, cueTag: pl.cueTag, a: cursorPt, b: sPt });
         }
         cursorPt = sPt;
       }
       const ePt = lerp(op.tEnd);
       if (!ptsEqual(cursorPt, ePt)) {
-        typedSegs.push({ type: op.type, a: cursorPt, b: ePt });
+        typedSegs.push({ type: op.type, cueTag: op.cueTag, a: cursorPt, b: ePt });
       }
       cursorPt = ePt;
       cursorT = op.tEnd;
     }
     if (cursorT < 1 - 1e-4 && !ptsEqual(cursorPt, seg.b)) {
-      typedSegs.push({ type: baseType, a: cursorPt, b: seg.b });
+      typedSegs.push({ type: baseType, cueTag: pl.cueTag, a: cursorPt, b: seg.b });
     }
   }
 
-  // Merge adjacent contiguous segments of the same type back into polylines
+  // Merge adjacent contiguous segments of the same type + cueTag back into polylines
   const merged = [];
   for (const ts of typedSegs) {
     const prev = merged[merged.length - 1];
-    if (prev && prev.type === ts.type && ptsEqual(prev.points[prev.points.length - 1], ts.a)) {
+    if (
+      prev &&
+      prev.type === ts.type &&
+      (prev.cueTag ?? null) === (ts.cueTag ?? null) &&
+      ptsEqual(prev.points[prev.points.length - 1], ts.a)
+    ) {
       prev.points.push(ts.b);
     } else {
-      merged.push({ ...rest, type: ts.type, closed: false, points: [ts.a, ts.b] });
+      merged.push({
+        ...rest,
+        type: ts.type,
+        closed: false,
+        points: [ts.a, ts.b],
+        ...(ts.cueTag ? { cueTag: ts.cueTag } : {})
+      });
     }
   }
   return merged;
+}
+
+function polygonAreaNormalized(pts) {
+  if (!Array.isArray(pts) || pts.length < 3) return 0;
+  let sum = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    sum += a[0] * b[1] - b[0] * a[1];
+  }
+  return Math.abs(sum) * 0.5;
+}
+
+function deriveAutoIndoorShelters(rawPolylines, weather, autoIndoorShelter) {
+  if (!weather || autoIndoorShelter === false) return [];
+  const shelters = [];
+  let idx = 1;
+  for (const pl of Array.isArray(rawPolylines) ? rawPolylines : []) {
+    if (!pl || typeof pl !== "object") continue;
+    if ((pl.coordMode ?? "normalized") !== "normalized") continue;
+    const wType = pl.type ?? "wall";
+    if (wType === "terrain-canopy" || wType === "terrain-cliff") continue;
+    const pts = Array.isArray(pl.points) ? pl.points : [];
+    if (pts.length < 3) continue;
+    const first = pts[0];
+    const last = pts[pts.length - 1];
+    const isLoop =
+      pl.closed === true ||
+      (pts.length >= 4 && Math.hypot(first[0] - last[0], first[1] - last[1]) <= 1e-3);
+    if (!isLoop) continue;
+    const ring =
+      pts.length >= 4 && Math.hypot(first[0] - last[0], first[1] - last[1]) <= 1e-3
+        ? pts.slice(0, -1)
+        : pts;
+    if (ring.length < 3) continue;
+    const area = polygonAreaNormalized(ring);
+    if (area < 0.02 || area > 0.9) continue;
+    shelters.push({
+      name: `Indoor Shelter ${idx++}`,
+      autoDerived: true,
+      color: "#22c55e",
+      visibility: 0,
+      preset: { type: "indoor-shelter" },
+      shapes: [
+        {
+          type: "polygon",
+          coordMode: "normalized",
+          points: ring.map(([x, y]) => ({ x, y }))
+        }
+      ]
+    });
+  }
+  return shelters;
 }
 
 function expandBatchedLights(lights) {
@@ -1198,7 +1264,7 @@ export function normalizeBlueprint(rawSpec, options = {}) {
       };
     });
 
-    // Resolve music preset shorthand
+    // Resolve music preset shorthand (scene + cues)
     let musicTrack = s.musicTrack;
     if (s.music) {
       const m = resolveMusicPreset(s.music);
@@ -1209,6 +1275,53 @@ export function normalizeBlueprint(rawSpec, options = {}) {
         if (!musicTrack) musicTrack = m.name;
       }
     }
+
+    // Normalize optional scene.regions[] + auto-derive indoor-shelter polygons on weather maps
+    const explicitRegions = (Array.isArray(s.regions) ? s.regions : []).map((r) => {
+      if (!r || typeof r !== "object") return r;
+      const shapes =
+        Array.isArray(r.shapes) && r.shapes.length > 0
+          ? r.shapes
+          : r.zone && typeof r.zone === "object"
+            ? [r.zone]
+            : [];
+      const preset =
+        typeof r.preset === "string"
+          ? { type: r.preset }
+          : r.preset && typeof r.preset === "object"
+            ? { ...r.preset }
+            : undefined;
+      return {
+        ...r,
+        shapes,
+        ...(preset ? { preset } : {})
+      };
+    });
+    const hasManualShelter = explicitRegions.some((r) => r?.preset?.type === "indoor-shelter");
+    const autoShelters =
+      !isSpaceRole && !hasManualShelter
+        ? deriveAutoIndoorShelters(rawPolylines, s.weather ?? "", s.autoIndoorShelter)
+        : [];
+    const regions = [...explicitRegions, ...autoShelters];
+
+    // Normalize optional scene.cues[] (resolving cue.music presets into playlist)
+    const cues = (Array.isArray(s.cues) ? s.cues : []).map((c, ci) => {
+      if (!c || typeof c !== "object") return c;
+      let cuePlaylistTrack = c.playlistTrack;
+      if (c.music) {
+        const cm = resolveMusicPreset(c.music);
+        if (!cm) {
+          shorthandErrors.push(`scene "${s.key || `scene-${idx}`}".cues[${ci}].music: unknown music track preset "${c.music}".`);
+        } else {
+          resolvedMusicTracks.set(cm.name, cm);
+          if (!cuePlaylistTrack) cuePlaylistTrack = cm.name;
+        }
+      }
+      return {
+        ...c,
+        ...(cuePlaylistTrack ? { playlistTrack: cuePlaylistTrack } : {})
+      };
+    });
 
     const outScene = {
       ...s,
@@ -1249,6 +1362,8 @@ export function normalizeBlueprint(rawSpec, options = {}) {
         : [],
       notes: Array.isArray(s.notes) ? s.notes : [],
       sounds,
+      regions,
+      cues,
       ...(s.spaceVision && typeof s.spaceVision === "object" ? { spaceVision: { ...s.spaceVision } } : {}),
       ...(s.mawPortal ? { mawPortal: { ...s.mawPortal } } : {}),
       ...(s.initial === false
@@ -2246,6 +2361,175 @@ export function validateBlueprint(rawSpec, options = {}) {
         errors.push(`${slabel}: musicTrack "${scene.musicTrack}" set, but spec.playlist is missing.`);
       } else if (!playlistTrackNames.has(scene.musicTrack)) {
         errors.push(`${slabel}: musicTrack "${scene.musicTrack}" does not match any sound name in playlist.sounds.`);
+      }
+    }
+
+    // Collect cueTag inventory across this scene for Region + Cue cross-validation
+    const sceneLightTags = new Set(
+      (scene.lights ?? []).map((l) => String(l?.cueTag ?? "").trim().toLowerCase()).filter(Boolean)
+    );
+    const sceneDoorTags = new Set([
+      ...(scene.polylines ?? [])
+        .filter((p) => DOOR_WALL_TYPES.has(p?.type))
+        .map((p) => String(p?.cueTag ?? "").trim().toLowerCase())
+        .filter(Boolean),
+      ...(scene.walls ?? [])
+        .filter((w) => DOOR_WALL_TYPES.has(w?.type))
+        .map((w) => String(w?.cueTag ?? "").trim().toLowerCase())
+        .filter(Boolean)
+    ]);
+    const sceneTokenTags = new Set(
+      (scene.tokens ?? []).map((t) => String(t?.cueTag ?? "").trim().toLowerCase()).filter(Boolean)
+    );
+    const sceneSoundTags = new Set(
+      (scene.sounds ?? []).map((snd) => String(snd?.cueTag ?? "").trim().toLowerCase()).filter(Boolean)
+    );
+    const sceneRegionTags = new Set(
+      (scene.regions ?? [])
+        .map((r) => String(r?.regionTag ?? r?.cueTag ?? "").trim().toLowerCase())
+        .filter(Boolean)
+    );
+    const sceneCueKeys = new Set(
+      (scene.cues ?? []).map((c) => String(c?.key ?? "").trim().toLowerCase()).filter(Boolean)
+    );
+
+    // Story & Environment Regions validation (Wave 2)
+    const manualRegions = (scene.regions ?? []).filter((r) => !r?.autoDerived);
+    if (manualRegions.length > 4) {
+      warnings.push(
+        `${slabel}: ${manualRegions.length} manual regions authored (recommended 0–3 per tactical scene to keep spatial prep focused).`
+      );
+    }
+    for (const [ri, reg] of (scene.regions ?? []).entries()) {
+      const rlabel = `${slabel}.regions[${ri}]`;
+      if (!reg?.name) errors.push(`${rlabel}: name is required.`);
+      if (!Array.isArray(reg?.shapes) || reg.shapes.length === 0) {
+        errors.push(`${rlabel}: at least one shape (or zone) is required.`);
+      } else {
+        reg.shapes.forEach((sh, si) => checkZone(sh, `${rlabel}.shapes[${si}]`, errors));
+      }
+      if (reg?.preset) {
+        const pType = reg.preset.type ?? reg.preset.preset;
+        if (!VALID_REGION_PRESETS.has(pType)) {
+          errors.push(
+            `${rlabel}.preset.type: invalid preset "${pType}". Valid: ${Array.from(VALID_REGION_PRESETS).join(", ")}.`
+          );
+        }
+        if (reg.preset.gmWhisper) {
+          checkInlineRefs(reg.preset.gmWhisper, `${rlabel}.preset.gmWhisper`);
+          const ml = lintFoundryMarkdown(reg.preset.gmWhisper);
+          for (const e of ml.errors) errors.push(`${rlabel}.preset.gmWhisper: ${e}`);
+          for (const w of ml.warnings) warnings.push(`${rlabel}.preset.gmWhisper: ${w}`);
+        }
+        if (reg.preset.playerText) {
+          checkInlineRefs(reg.preset.playerText, `${rlabel}.preset.playerText`);
+          const ml = lintFoundryMarkdown(reg.preset.playerText);
+          for (const e of ml.errors) errors.push(`${rlabel}.preset.playerText: ${e}`);
+          for (const w of ml.warnings) warnings.push(`${rlabel}.preset.playerText: ${w}`);
+        }
+        if (reg.preset.saveCheck) {
+          const ml = lintFoundryMarkdown(reg.preset.saveCheck);
+          for (const e of ml.errors) errors.push(`${rlabel}.preset.saveCheck: ${e}`);
+          for (const w of ml.warnings) warnings.push(`${rlabel}.preset.saveCheck: ${w}`);
+        }
+        if (pType === "console-switch" && reg.preset.targetRegionTag) {
+          const tq = String(reg.preset.targetRegionTag).trim().toLowerCase();
+          if (!sceneRegionTags.has(tq)) {
+            errors.push(`${rlabel}.preset.targetRegionTag: "${reg.preset.targetRegionTag}" does not match any regionTag/cueTag on this scene.`);
+          }
+        }
+        if (reg.preset.cueKey) {
+          const ck = String(reg.preset.cueKey).trim().toLowerCase();
+          if (!sceneCueKeys.has(ck)) {
+            errors.push(`${rlabel}.preset.cueKey: "${reg.preset.cueKey}" does not match any key in ${slabel}.cues[].`);
+          }
+        }
+        if (Array.isArray(reg.preset.revealTokenTags)) {
+          for (const rt of reg.preset.revealTokenTags) {
+            if (!sceneTokenTags.has(String(rt).trim().toLowerCase())) {
+              warnings.push(`${rlabel}.preset.revealTokenTags: "${rt}" does not match any token cueTag on this scene.`);
+            }
+          }
+        }
+      }
+    }
+
+    // Scene State Cues ("SAVE Director") validation (Wave 2)
+    if ((scene.cues ?? []).length > 4) {
+      warnings.push(
+        `${slabel}: ${scene.cues.length} scene cues defined (recommended 1–3 cues on centerpiece/boss scenes).`
+      );
+    }
+    const seenCueKeysOnScene = new Set();
+    for (const [ci, cue] of (scene.cues ?? []).entries()) {
+      const clabel = `${slabel}.cues[${ci}]`;
+      if (!cue?.key) {
+        errors.push(`${clabel}: key is required.`);
+      } else {
+        const ck = String(cue.key).toLowerCase();
+        if (seenCueKeysOnScene.has(ck)) errors.push(`${clabel}: duplicate cue key "${cue.key}".`);
+        seenCueKeysOnScene.add(ck);
+      }
+      if (cue?.darkness !== undefined && (!isFiniteNum(cue.darkness) || cue.darkness < 0 || cue.darkness > 1)) {
+        errors.push(`${clabel}.darkness: expected number in [0, 1].`);
+      }
+      if (cue?.weather !== undefined && !WEATHER_EFFECTS.includes(cue.weather)) {
+        errors.push(`${clabel}.weather: invalid weather "${cue.weather}".`);
+      }
+      for (const [li, l] of (cue?.lights ?? []).entries()) {
+        const t = String(l?.tag ?? "").trim().toLowerCase();
+        if (!t) errors.push(`${clabel}.lights[${li}]: tag is required.`);
+        else if (t !== "*" && t !== "all" && !sceneLightTags.has(t)) {
+          errors.push(`${clabel}.lights[${li}]: tag "${l.tag}" does not match any light cueTag on this scene.`);
+        }
+      }
+      for (const [di, d] of (cue?.doors ?? []).entries()) {
+        const t = String(d?.tag ?? "").trim().toLowerCase();
+        if (!t) errors.push(`${clabel}.doors[${di}]: tag is required.`);
+        else if (t !== "*" && t !== "all" && !sceneDoorTags.has(t)) {
+          errors.push(`${clabel}.doors[${di}]: tag "${d.tag}" does not match any door wall/opening cueTag on this scene.`);
+        }
+        if (!VALID_DOOR_STATES.has(d?.state)) {
+          errors.push(`${clabel}.doors[${di}].state: invalid door state "${d?.state}". Valid: closed, open, locked, 0, 1, 2.`);
+        }
+      }
+      for (const [ti, tok] of (cue?.tokens ?? []).entries()) {
+        const t = String(tok?.tag ?? "").trim().toLowerCase();
+        if (!t) errors.push(`${clabel}.tokens[${ti}]: tag is required.`);
+        else if (!sceneTokenTags.has(t)) {
+          errors.push(`${clabel}.tokens[${ti}]: tag "${tok.tag}" does not match any token cueTag on this scene.`);
+        }
+      }
+      for (const [si, snd] of (cue?.sounds ?? []).entries()) {
+        const t = String(snd?.tag ?? "").trim().toLowerCase();
+        if (!t) errors.push(`${clabel}.sounds[${si}]: tag is required.`);
+        else if (t !== "*" && t !== "all" && !sceneSoundTags.has(t)) {
+          errors.push(`${clabel}.sounds[${si}]: tag "${snd.tag}" does not match any sound cueTag on this scene.`);
+        }
+      }
+      for (const [ri, reg] of (cue?.regions ?? []).entries()) {
+        const t = String(reg?.tag ?? "").trim().toLowerCase();
+        if (!t) errors.push(`${clabel}.regions[${ri}]: tag is required.`);
+        else if (!sceneRegionTags.has(t)) {
+          errors.push(`${clabel}.regions[${ri}]: tag "${reg.tag}" does not match any regionTag/cueTag on this scene.`);
+        }
+      }
+      if (cue?.playlistTrack) {
+        if (!spec.playlist || !playlistTrackNames.has(cue.playlistTrack)) {
+          errors.push(`${clabel}.playlistTrack: "${cue.playlistTrack}" does not match any sound in playlist.sounds.`);
+        }
+      }
+      if (cue?.gmWhisper) {
+        checkInlineRefs(cue.gmWhisper, `${clabel}.gmWhisper`);
+        const ml = lintFoundryMarkdown(cue.gmWhisper);
+        for (const e of ml.errors) errors.push(`${clabel}.gmWhisper: ${e}`);
+        for (const w of ml.warnings) warnings.push(`${clabel}.gmWhisper: ${w}`);
+      }
+      if (cue?.transmission?.body) {
+        checkInlineRefs(cue.transmission.body, `${clabel}.transmission.body`);
+        const ml = lintFoundryMarkdown(cue.transmission.body);
+        for (const e of ml.errors) errors.push(`${clabel}.transmission.body: ${e}`);
+        for (const w of ml.warnings) warnings.push(`${clabel}.transmission.body: ${w}`);
       }
     }
   }

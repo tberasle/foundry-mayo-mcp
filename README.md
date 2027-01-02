@@ -72,7 +72,7 @@ Then inside your world:
 | **Scenes & Maps** | `foundry_create_scene_from_file`, `foundry_import_dd2vtt`, `foundry_list_scenes`, `foundry_get_scene`, `foundry_create_scene`, `foundry_update_scene`, `foundry_delete_scene`, `foundry_activate_scene`, `foundry_manage_walls_lights`, `foundry_manage_sounds` |
 | **Audio, Playlists & Tables** | `foundry_manage_playlists`, `foundry_manage_rolltables` |
 | **Ship Decks & Party Ship** | `foundry_configure_party_ship`, `foundry_setup_ship_deck` |
-| **Regions & Teleports** | `foundry_list_regions`, `foundry_create_region`, `foundry_delete_region`, `foundry_link_scenes` |
+| **Regions & Teleports** | `foundry_list_regions`, `foundry_create_region`, `foundry_update_region`, `foundry_delete_region`, `foundry_link_scenes`, `foundry_scene_cues` |
 | **Auto Map Notes** | `foundry_place_map_notes`, `foundry_list_map_notes`, `foundry_update_map_note`, `foundry_delete_map_note` |
 | **Journals** | `foundry_list_journals`, `foundry_get_journal`, `foundry_search_journals`, `foundry_create_journal`, `foundry_upsert_journal_page`, `foundry_delete_journal`, `foundry_show_journal` |
 | **Actors & Tokens** | `foundry_list_actors`, `foundry_get_actor`, `foundry_search_actors`, `foundry_create_actor`, `foundry_update_actor`, `foundry_delete_actor`, `foundry_manage_actor_items`, `foundry_list_tokens`, `foundry_place_tokens`, `foundry_move_token`, `foundry_update_token`, `foundry_delete_token` |

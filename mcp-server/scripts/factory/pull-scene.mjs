@@ -106,7 +106,8 @@ export async function pullSceneToFragment(client, sceneIdOrName, opts = {}) {
       x1: toNormX(w.c[0]),
       y1: toNormY(w.c[1]),
       x2: toNormX(w.c[2]),
-      y2: toNormY(w.c[3])
+      y2: toNormY(w.c[3]),
+      ...(w.cueTag ? { cueTag: w.cueTag } : {})
     }));
 
   const rawLights = Array.isArray(wlRes?.lights) ? wlRes.lights : [];
@@ -119,7 +120,9 @@ export async function pullSceneToFragment(client, sceneIdOrName, opts = {}) {
     ...(l.color ? { color: l.color } : {}),
     ...(l.alpha !== undefined ? { alpha: l.alpha } : {}),
     ...(l.attenuation !== undefined ? { attenuation: l.attenuation } : {}),
-    ...(l.luminosity !== undefined ? { luminosity: l.luminosity } : {})
+    ...(l.luminosity !== undefined ? { luminosity: l.luminosity } : {}),
+    ...(l.hidden ? { hidden: true } : {}),
+    ...(l.cueTag ? { cueTag: l.cueTag } : {})
   }));
 
   const rawTokens = Array.isArray(tokRes) ? tokRes : (tokRes?.tokens ?? []);
@@ -145,7 +148,8 @@ export async function pullSceneToFragment(client, sceneIdOrName, opts = {}) {
       coordMode: "normalized",
       ...(t.disposition !== undefined ? { disposition: t.disposition } : {}),
       ...(t.hidden !== undefined ? { hidden: Boolean(t.hidden) } : {}),
-      ...(t.elevation !== undefined && t.elevation !== 0 ? { elevation: t.elevation } : {})
+      ...(t.elevation !== undefined && t.elevation !== 0 ? { elevation: t.elevation } : {}),
+      ...(t.cueTag ? { cueTag: t.cueTag } : {})
     };
   });
 
@@ -175,7 +179,8 @@ export async function pullSceneToFragment(client, sceneIdOrName, opts = {}) {
     ...(snd.walls !== undefined ? { walls: Boolean(snd.walls) } : {}),
     ...(snd.easing !== undefined ? { easing: Boolean(snd.easing) } : {}),
     ...(snd.repeat !== undefined ? { repeat: Boolean(snd.repeat) } : {}),
-    ...(snd.hidden !== undefined ? { hidden: Boolean(snd.hidden) } : {})
+    ...(snd.hidden !== undefined ? { hidden: Boolean(snd.hidden) } : {}),
+    ...(snd.cueTag ? { cueTag: snd.cueTag } : {})
   }));
 
   const env = scene.environment ?? {};

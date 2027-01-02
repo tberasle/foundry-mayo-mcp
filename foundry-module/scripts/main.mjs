@@ -5,6 +5,8 @@ import { registerSystemAdapter, getSystemAdapter } from "./adapters/index.mjs";
 import { transitApi } from "./transit-engine.mjs";
 import { sensorApi } from "./sensor-engine.mjs";
 import { broadcastApi } from "./broadcast-engine.mjs";
+import { regionApi } from "./region-engine.mjs";
+import { cueApi } from "./cue-engine.mjs";
 import {
   registerSessionLogSettings,
   registerSessionLogHooks,
@@ -128,6 +130,8 @@ Hooks.once("ready", () => {
       transit: transitApi,
       sensors: sensorApi,
       broadcast: broadcastApi,
+      regions: regionApi,
+      cues: cueApi,
       sessionLog: {
         record: recordSessionEvent,
         get: getSessionLogEntries,
@@ -139,6 +143,7 @@ Hooks.once("ready", () => {
   transitApi.registerSocketListener();
   sensorApi.registerReady();
   broadcastApi.registerReady();
+  regionApi.registerSocketListener();
   registerSessionLogHooks();
 
   if (game.user?.isGM) {

@@ -410,9 +410,12 @@ try {
     $zType = [string](Get-Prop $zone "type" "rectangle")
     $rColor = [string](Get-Prop $r "color" "#a855f7")
     $rLabel = [string](Get-Prop $r "label" "")
+    $rDashed = [bool](Get-Prop $r "dashed" $false)
 
-    $fillBrush = New-Object System.Drawing.SolidBrush((Parse-HexColor $rColor 60))
+    $fillAlpha = if ($rDashed) { 36 } else { 60 }
+    $fillBrush = New-Object System.Drawing.SolidBrush((Parse-HexColor $rColor $fillAlpha))
     $borderPen = New-Object System.Drawing.Pen((Parse-HexColor $rColor 235), 2.5)
+    if ($rDashed) { $borderPen.DashStyle = [System.Drawing.Drawing2D.DashStyle]::Dash }
     try {
       $cx = 0.0
       $cy = 0.0

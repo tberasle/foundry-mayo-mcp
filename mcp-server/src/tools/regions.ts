@@ -1,7 +1,43 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { FoundryBridge } from "../ws-bridge.js";
+import { markdownToFoundryHtml } from "../markdown.js";
 import { jsonResult } from "./helpers.js";
+
+const regionPresetSchema = z
+  .object({
+    type: z
+      .enum(["story-trigger", "hazard-zone", "indoor-shelter", "console-switch", "level-link"])
+      .describe("Declarative v14 Region preset"),
+    once: z.boolean().optional().describe("Trigger once per reset (default true for story-trigger, false for console-switch)"),
+    onlyParty: z.boolean().optional().describe("Only fire for player-owned tokens (default true)"),
+    pause: z.boolean().optional().describe("Pause game on enter (story-trigger)"),
+    scrollingText: z.string().optional().describe("Floating canvas scrolling text on enter"),
+    textColor: z.string().optional().describe("Hex color for scrollingText"),
+    gmWhisper: z.string().optional().describe("GM-only whisper cue in Markdown/HTML"),
+    playerText: z.string().optional().describe("Public read-aloud card in Markdown/HTML (story-trigger)"),
+    cueKey: z.string().optional().describe("Optional Scene Cue key to trigger on activation"),
+    revealTokenTags: z.array(z.string()).optional().describe("Optional token cueTags to unhide on enter"),
+    sfx: z.string().optional().describe("Optional Foundry Data/ SFX audio path"),
+    sfxVolume: z.number().min(0).max(1).optional(),
+    movementMultiplier: z.number().min(0.25).max(10).optional().describe("Movement cost multiplier for hazard-zone (e.g. 2 for difficult terrain)"),
+    difficultTerrain: z.boolean().optional().describe("Shorthand for movementMultiplier=2 (hazard-zone)"),
+    hazardPrompt: z.string().optional().describe("Short hazard reminder for GM whisper"),
+    saveCheck: z.string().optional().describe("Clickable save/check enricher (e.g., '[[/save ability=con dc=14]]')"),
+    darknessModifier: z.number().min(-1).max(1).optional().describe("Optional indoor darkness adjustment (indoor-shelter)"),
+    darknessMode: z.number().int().min(0).max(2).optional(),
+    targetRegionTag: z.string().optional().describe("Linked regionTag to enable/disable/toggle (console-switch)"),
+    targetRegionId: z.string().optional().describe("Linked region ID (console-switch)"),
+    action: z.enum(["disable", "enable", "toggle"]).optional().describe("Action on target region (default 'toggle')"),
+    choice: z.boolean().optional().describe("Prompt player before activating (console-switch / level-link)"),
+    prompt: z.string().optional().describe("Confirmation prompt text (console-switch)"),
+    label: z.string().optional().describe("Display label (console-switch)"),
+    destinationLevelId: z.string().optional().describe("Target v14 Level ID (level-link)"),
+    destinationLevelName: z.string().optional().describe("Target v14 Level name (level-link)"),
+    disabled: z.boolean().optional()
+  })
+  .optional()
+  .describe("Optional high-level Foundry v14 Region preset (story-trigger, hazard-zone, indoor-shelter, console-switch, level-link)");
 
 const regionShapeSchema = z.object({
   type: z.enum(["rectangle", "ellipse", "polygon"]).optional().describe("Shape geometry type (default 'rectangle')"),
@@ -49,12 +85,29 @@ export function registerRegionTools(server: McpServer, bridge: FoundryBridge) {
         .optional()
         .describe("0=GM layer only (default), 1=visible to GMs always, 2=visible to everyone"),
       shapes: z.array(regionShapeSchema).min(1).describe("One or more geometric shapes defining the region"),
+      preset: regionPresetSchema,
+      regionTag: z.string().optional().describe("Stable symbolic tag for console-switch / Scene Cue targeting across syncs"),
+      cueTag: z.string().optional().describe("Alias for regionTag"),
       behaviors: z.array(z.record(z.unknown())).optional().describe("Optional raw Foundry RegionBehavior objects"),
       levels: z.array(z.string()).optional().describe("Optional v14 Level IDs (defaults to scene's initialLevel)"),
       batch: z.string().optional().describe("Optional MCP provenance batch tag"),
       source: z.string().optional().describe("Optional MCP provenance source tag")
     },
-    async (params) => jsonResult(await bridge.request("regions.create", params))
+    async ({ preset, ...rest }) => {
+      const preparedPreset = preset
+        ? {
+            ...preset,
+            ...(preset.gmWhisper ? { gmWhisper: markdownToFoundryHtml(preset.gmWhisper) } : {}),
+            ...(preset.playerText ? { playerText: markdownToFoundryHtml(preset.playerText) } : {})
+          }
+        : undefined;
+      return jsonResult(
+        await bridge.request("regions.create", {
+          ...rest,
+          ...(preparedPreset ? { preset: preparedPreset } : {})
+        })
+      );
+    }
   );
 
   server.tool(

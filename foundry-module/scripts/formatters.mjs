@@ -946,6 +946,9 @@ export function expandWallInputs({
       }
       const mode = entry.coordMode ?? defaultCoordMode;
       const props = resolveWallProps(entry);
+      const tagFlag = entry.cueTag
+        ? { flags: { "foundry-mayo-mcp": { cueTag: String(entry.cueTag) } } }
+        : {};
       const resolved = entry.points.map((pt) => {
         if (!Array.isArray(pt) || pt.length < 2) {
           throw new Error(`Invalid polyline point ${JSON.stringify(pt)}. Expected [x, y].`);
@@ -956,26 +959,31 @@ export function expandWallInputs({
       for (let i = 0; i < resolved.length - 1; i++) {
         const a = resolved[i];
         const b = resolved[i + 1];
-        docs.push({ c: [a.x, a.y, b.x, b.y], ...props });
+        docs.push({ c: [a.x, a.y, b.x, b.y], ...props, ...tagFlag });
       }
 
       if (entry.closed === true && resolved.length >= 3) {
         const first = resolved[0];
         const last = resolved[resolved.length - 1];
         if (first.x !== last.x || first.y !== last.y) {
-          docs.push({ c: [last.x, last.y, first.x, first.y], ...props });
+          docs.push({ c: [last.x, last.y, first.x, first.y], ...props, ...tagFlag });
         }
       }
       continue;
     }
 
+    const tagFlag = entry.cueTag
+      ? { flags: { "foundry-mayo-mcp": { cueTag: String(entry.cueTag) } } }
+      : {};
+
     if (Array.isArray(entry.c) && entry.c.length === 4) {
       if (entry.type === undefined) {
-        docs.push(entry);
+        docs.push(entry.cueTag ? { ...entry, ...tagFlag } : entry);
       } else {
         docs.push({
           ...entry,
           ...resolveWallProps(entry),
+          ...tagFlag,
           c: entry.c
         });
       }
@@ -994,7 +1002,8 @@ export function expandWallInputs({
       const p2 = resolvePoint({ x: entry.x2, y: entry.y2, coordMode: mode });
       docs.push({
         c: [p1.x, p1.y, p2.x, p2.y],
-        ...resolveWallProps(entry)
+        ...resolveWallProps(entry),
+        ...tagFlag
       });
       continue;
     }
@@ -1004,7 +1013,8 @@ export function expandWallInputs({
       const p2 = resolvePoint({ x: entry.x2, y: entry.y2, coordMode: mode });
       docs.push({
         c: [p1.x, p1.y, p2.x, p2.y],
-        ...resolveWallProps(entry)
+        ...resolveWallProps(entry),
+        ...tagFlag
       });
       continue;
     }
@@ -1041,13 +1051,17 @@ export function expandLightInputs({
     return {
       x: pos.x,
       y: pos.y,
+      ...(l.hidden !== undefined ? { hidden: Boolean(l.hidden) } : {}),
+      ...(l.cueTag ? { flags: { "foundry-mayo-mcp": { cueTag: String(l.cueTag) } } } : {}),
       config: {
         dim: l.dim ?? base.dim,
         bright: l.bright ?? base.bright,
         color: l.color !== undefined ? l.color : base.color,
         alpha: l.alpha ?? base.alpha,
         attenuation: l.attenuation ?? base.attenuation,
-        luminosity: l.luminosity ?? base.luminosity
+        luminosity: l.luminosity ?? base.luminosity,
+        ...(l.angle !== undefined ? { angle: Number(l.angle) } : {}),
+        ...(l.animation && typeof l.animation === "object" ? { animation: l.animation } : {})
       }
     };
   });

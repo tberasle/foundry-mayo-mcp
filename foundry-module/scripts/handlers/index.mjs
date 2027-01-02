@@ -13,6 +13,7 @@ import { rolltableHandlers } from "./rolltables.mjs";
 import { levelHandlers } from "./levels.mjs";
 import { sensorHandlers } from "./sensors.mjs";
 import { broadcastHandlers } from "./broadcast.mjs";
+import { cueHandlers } from "./cues.mjs";
 import { customHandlers } from "./custom.mjs";
 
 const HANDLERS = new Map(
@@ -32,6 +33,7 @@ const HANDLERS = new Map(
     ...levelHandlers,
     ...sensorHandlers,
     ...broadcastHandlers,
+    ...cueHandlers,
     ...customHandlers
   })
 );

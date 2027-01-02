@@ -15,6 +15,7 @@ import { registerRollTableTools } from "./rolltables.js";
 import { registerLevelTools } from "./levels.js";
 import { registerSensorTools } from "./sensors.js";
 import { registerBroadcastTools } from "./broadcast.js";
+import { registerCueTools } from "./cues.js";
 import { registerCustomTools } from "./custom.js";
 
 export function registerAllTools(server: McpServer, bridge: FoundryBridge, defaultUploadDir: string) {
@@ -33,5 +34,6 @@ export function registerAllTools(server: McpServer, bridge: FoundryBridge, defau
   registerLevelTools(server, bridge);
   registerSensorTools(server, bridge);
   registerBroadcastTools(server, bridge);
+  registerCueTools(server, bridge);
   registerCustomTools(server, bridge);
 }

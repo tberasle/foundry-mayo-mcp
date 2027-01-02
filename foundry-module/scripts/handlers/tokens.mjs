@@ -1,4 +1,4 @@
-import { resolveScene, resolveSceneCoordinates } from "../utils.mjs";
+import { MODULE_ID, resolveScene, resolveSceneCoordinates } from "../utils.mjs";
 
 export const tokenHandlers = {
   "tokens.list": async ({ sceneId } = {}) => {
@@ -17,7 +17,8 @@ export const tokenHandlers = {
         disposition: t.disposition,
         hidden: t.hidden,
         elevation: t.elevation,
-        level: t.level ?? null
+        level: t.level ?? null,
+        ...(t.flags?.[MODULE_ID]?.cueTag ? { cueTag: t.flags[MODULE_ID].cueTag } : {})
       }))
     };
   },
@@ -76,7 +77,8 @@ export const tokenHandlers = {
         ...(targetLevel ? { level: targetLevel.id } : {}),
         ...(targetLevel && item.elevation === undefined && Number.isFinite(Number(targetLevel.elevation?.bottom))
           ? { elevation: Number(targetLevel.elevation.bottom) }
-          : {})
+          : {}),
+        ...(item.cueTag ? { flags: { [MODULE_ID]: { cueTag: String(item.cueTag) } } } : {})
       };
 
       const protoDoc = await actor.getTokenDocument(overrides);
