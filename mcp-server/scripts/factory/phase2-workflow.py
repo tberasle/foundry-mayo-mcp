@@ -115,7 +115,7 @@ def build_jobs(manifest, sections):
             f"Return in `coordinates` the normalized `(x, y, radiusX, radiusY)` of every celestial body "
             f"on the system map, hero docking/landing target on each orbit map, any moon portal positions, "
             f"and each scene's `startArea`. Pin every unmapped celestial body or station visible in the artwork "
-            f"with a GM-only (`default: 0`) Passive + Active Scan note (DC 12–16 skill check, 150–300 cr telemetry or intel). "
+            f"with a GM-only (`default: 0`) Passive + Active Scan note (clickable `[[/check skill=dat dc=14]]` / `tec`/`inv`/`arc`/`nat`/`prc` check, 150–300 cr telemetry or intel, optional `:::secret ... :::` findings). "
             f"Populate `scene.save` (`summary?`, `stakes`, `action`, `visceral`, `escalations`) for any scene with SAVE notes.\n\n{tpl}"
         )
         jobs.append({
@@ -156,6 +156,7 @@ def build_jobs(manifest, sections):
             f"## Assignment\n{narr_cfg['brief']}\n\n"
             f"Validate all written files in ONE call via `node mcp-server/scripts/factory/validate-blueprint.mjs --dir {parts_dir}` (or pass your written files). "
             f"Use concise **SAVE** cues (`Stakes`, `Action`, `Visceral`, flexible drop-in `Escalations`) in GM encounter pages, "
+            f"use `:::secret`, `:::readaloud`, `:::datapad`, `:::comms`, and `[[/check ...]]`/`[[/award ...]]` enrichers where they aid table play, "
             f"include a GM-only `Unmapped Celestial & Station Scans (GM)` page (`gmOnly: true`, `default: 0`) in the GM System Dossier, "
             f"and keep `Player Sensor Scan` spoiler-free and `gmOnly: true` (`default: 0`).\n\n{tpl}"
         )
@@ -185,7 +186,8 @@ def build_jobs(manifest, sections):
             + "\n\n"
             + "\n\n".join(scene_sections)
             + "\n\nReturn in `coordinates` each scene key's exact `startArea` `{x, y}` and any interior lift/door link zone `{type, x, y, width, height}`. "
-            + "Populate `scene.save` (`summary?`, `stakes`, `action`, `visceral`, `escalations`) for any scene with SAVE notes plus SAVE-structured `encounter` map pins anchored to visible features.\n\n"
+            + "Populate `scene.save` (`summary?`, `stakes`, `action`, `visceral`, `escalations`) for any scene with SAVE notes plus SAVE-structured `encounter` map pins anchored to visible features (use `[[/check ...]]`/`[[/save ...]]` enrichers where helpful). "
+            + "Only when requested in a scene brief (boss/centerpiece scenes), add `cueTag` + 0–3 simple `regions[]` (`story-trigger`/`hazard-zone`/`console-switch`) and 1–3 reversible `cues[]` (`indoor-shelter`, `scene.initial`, and `arrivalBanner` auto-derive).\n\n"
             + tpl
         )
         jobs.append({
